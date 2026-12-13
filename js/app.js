@@ -1,6 +1,8 @@
 // PRIME — point d'entrée : navigation, icônes, service worker.
 import { icon } from "./icons.js";
 import { views } from "./views.js";
+import { openDB } from "./db.js";
+import { toast } from "./ui.js";
 
 const DEFAULT = "accueil";
 const viewEl = document.getElementById("view");
@@ -14,23 +16,37 @@ function currentRoute() {
   return views[name] ? name : DEFAULT;
 }
 
-function render() {
+let renderId = 0;
+async function render() {
+  const id = ++renderId;
   const name = currentRoute();
   const view = views[name];
-  viewEl.innerHTML = view.render();
-  // Relance l'animation d'apparition.
-  viewEl.style.animation = "none"; void viewEl.offsetWidth; viewEl.style.animation = "";
+  const tab = view.tab || name;
   tabs.forEach(a => {
-    if (a.dataset.tab === name) a.setAttribute("aria-current", "page");
+    if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
   document.title = name === DEFAULT ? "PRIME" : `${view.title} · PRIME`;
+  let html;
+  try {
+    html = await view.render();
+  } catch (e) {
+    console.error(e);
+    html = `<div class="card alert"><h2>Erreur de chargement</h2><p>${String(e.message || e).replace(/</g, "&lt;")}</p></div>`;
+  }
+  if (id !== renderId) return; // une navigation plus récente a eu lieu
+  viewEl.innerHTML = html;
+  // Relance l'animation d'apparition.
+  viewEl.style.animation = "none"; void viewEl.offsetWidth; viewEl.style.animation = "";
+  try { view.mount?.(viewEl, render); } catch (e) { console.error(e); }
   window.scrollTo(0, 0);
 }
 
 window.addEventListener("hashchange", render);
 if (!location.hash) history.replaceState(null, "", `#/${DEFAULT}`);
-render();
+openDB()
+  .catch(e => toast(`Stockage indisponible : ${e.message}`, "error"))
+  .finally(render);
 
 // Hors connexion + installation.
 if ("serviceWorker" in navigator) {

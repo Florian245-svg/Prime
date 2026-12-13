@@ -2,6 +2,7 @@
 // Aucune donnée inventée : tant qu'un module n'existe pas, on affiche un état vide honnête.
 import { icon } from "./icons.js";
 import { esc, todayLabel, greeting } from "./util.js";
+import { backupStatus, sauvegardeView } from "./backup.js";
 
 const soon = '<span class="tag">Bientôt</span>';
 
@@ -78,14 +79,27 @@ export const views = {
 
   profil: {
     title: "Profil",
-    render: () => `
+    async render() {
+      const st = await backupStatus();
+      const sub = st.due
+        ? (st.days === null ? "Aucune sauvegarde pour l'instant" : `Dernière sauvegarde il y a ${st.days} jours`)
+        : (st.last ? "À jour" : "Export et import de toutes tes données");
+      return `
       ${head("Profil", "Ta progression", "Statistiques, journal et sauvegardes.")}
       <div class="list">
         ${row("chart", "Statistiques", "Progression par catégorie et régularité")}
         ${row("calendar", "Bilan hebdomadaire", "Généré à partir de tes données réelles")}
         ${row("pen", "Journal", "Fierté, améliorations, état d'esprit")}
         ${row("timer", "Temps de Focus", "Total de tes sessions de concentration")}
-        ${row("save", "Sauvegarde et restauration", "Export et import JSON de toutes tes données")}
-      </div>`
-  }
+        <a class="row link${st.due ? " due" : ""}" href="#/sauvegarde">
+          <span class="ico">${icon("save")}</span>
+          <div><b>Sauvegarde et restauration</b><small>${esc(sub)}</small></div>
+          ${st.due ? '<span class="dot" aria-label="Sauvegarde conseillée"></span>' : ""}
+          <span class="chev">${icon("chevronRight")}</span>
+        </a>
+      </div>`;
+    }
+  },
+
+  sauvegarde: sauvegardeView
 };
