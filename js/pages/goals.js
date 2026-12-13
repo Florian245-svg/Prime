@@ -1,169 +1,150 @@
-// Module Objectifs : annuels, mensuels, hebdomadaires, avec étapes.
+// Objectifs : par catégorie, avec sous-objectifs à cocher qui font avancer les barres.
 import * as db from "../db.js";
+import { esc, shortDate } from "../util.js";
+import { uid } from "../db.js";
 import { icon } from "../icons.js";
-import { esc, shortDate, longDate, dayKey, plural } from "../util.js";
-import { CATEGORIES, catColor, GOAL_LEVELS, PRIORITIES, GOAL_STATUS, goalProgress, saveGoal, sortGoals } from "../data.js";
-import { ring, hbar } from "../charts.js";
+import { loadCategories, catOf, objProgress, catProgress } from "../data.js";
+import { head, addBtn, empty, bar, catChips, catOptions } from "./common.js";
 import { formSheet, toast, confirmDialog } from "../ui.js";
-import { head, addBtn, empty, back, notFound, onActions, catDot } from "./common.js";
 
-const label = (list, v) => list.find(x => x.value === v)?.label || v;
-let levelFilter = "tous";
+let ctx = null;
 
-const goalFields = (isEdit) => [
-  { name: "title", label: "Titre", required: true, placeholder: "Ex. : Atteindre 80 kg" },
-  { name: "description", label: "Description", type: "textarea", placeholder: "Pourquoi cet objectif compte pour toi" },
-  { name: "level", label: "Niveau", type: "select", required: true, options: GOAL_LEVELS, default: "mensuel" },
-  { name: "category", label: "Catégorie", type: "select", required: true, options: CATEGORIES.map(c => ({ value: c, label: c })), default: "Discipline" },
-  { name: "priority", label: "Priorité", type: "select", required: true, options: PRIORITIES, default: "moyenne" },
-  { name: "deadline", label: "Échéance", type: "date" },
-  ...(isEdit ? [{ name: "status", label: "Statut", type: "select", required: true, options: GOAL_STATUS }] : [])
-];
-
-async function addGoal() {
-  const v = await formSheet({ title: "Nouvel objectif", fields: goalFields(false), submitLabel: "Créer", values: levelFilter !== "tous" ? { level: levelFilter } : {} });
-  if (!v || v === "delete") return;
-  const g = await saveGoal({ ...v, status: "en-cours", steps: [], progress: 0 });
-  toast("Objectif créé.", "success");
-  location.hash = `#/objectif/${encodeURIComponent(g.id)}`;
+async function goalForm(cats, goal = null, catId = "") {
+  const res = await formSheet({
+    title: goal ? "Modifier l'objectif" : "Nouvel objectif",
+    values: goal || { catId: catId || cats[0]?.id },
+    deletable: !!goal,
+    fields: [
+      { name: "title", label: "Objectif", required: true, placeholder: "Ex. : Prendre 5 kg de muscle" },
+      { name: "catId", label: "Catégorie", type: "colors", options: catOptions(cats) },
+      { name: "deadline", label: "Échéance", type: "date" },
+      ...(goal ? [] : [{ name: "subs", label: "Sous-objectifs (un par ligne)", type: "textarea", rows: 4, placeholder: "Ex. :\nManger 3 000 kcal par jour\nS'entraîner 4 fois par semaine" }])
+    ]
+  });
+  if (!res) return null;
+  if (res === "delete") { await db.remove("objectives", goal.id); toast("Objectif supprimé"); location.hash = "#/objectifs"; return null; }
+  const subs = goal ? goal.subs : (res.subs || "").split("\n").map(s => s.trim()).filter(Boolean).map(title => ({ id: uid(), title, done: false }));
+  const rec = await db.put("objectives", { ...(goal || {}), title: res.title, catId: res.catId || cats[0]?.id, deadline: res.deadline, subs: subs || [] });
+  toast(goal ? "Objectif modifié" : "Objectif ajouté", "success");
+  return rec;
 }
 
-const deadlineInfo = (g) => {
-  if (!g.deadline) return "";
-  const late = g.status !== "termine" && g.deadline < dayKey();
-  return `<span class="${late ? "late" : ""}">${late ? "En retard · " : "Échéance "}${shortDate(g.deadline)}</span>`;
-};
+const subRow = (o, s) => `
+  <div class="sub ${s.done ? "done" : ""}">
+    <button type="button" class="check sm ${s.done ? "on" : ""}" data-sub="${esc(o.id)}|${esc(s.id)}" aria-pressed="${s.done}" aria-label="${s.done ? "Décocher" : "Cocher"} ${esc(s.title)}">${icon("tick")}</button>
+    <span>${esc(s.title)}</span>
+  </div>`;
 
-const goalCard = (g) => {
-  const p = goalProgress(g);
-  const steps = g.steps || [];
-  return `<a class="card goal link-card" href="#/objectif/${encodeURIComponent(g.id)}">
-    <div class="goal-top">
-      <span class="tag">${esc(label(GOAL_LEVELS, g.level))}</span>
-      ${g.priority === "haute" ? '<span class="tag hot">Priorité haute</span>' : ""}
-      ${g.status === "en-pause" ? '<span class="tag">En pause</span>' : ""}
-      <b class="goal-pct">${p}%</b>
-    </div>
-    <h3>${esc(g.title)}</h3>
-    ${hbar(p, g.status === "termine" ? "var(--ok)" : "var(--accent)")}
-    <small class="goal-meta">${catDot(catColor(g.category))}${esc(g.category)}${steps.length ? ` · ${steps.filter(s => s.done).length}/${steps.length} étapes` : ""} ${deadlineInfo(g) ? "· " + deadlineInfo(g) : ""}</small>
-  </a>`;
-};
+function goalCard(o, cats, { full = false } = {}) {
+  const c = catOf(cats, o.catId), p = objProgress(o), subs = o.subs || [];
+  const shown = full ? subs : subs.filter(s => !s.done).slice(0, 4);
+  return `
+    <article class="card goal" style="--c:${esc(c.color)}">
+      <div class="goal-top">
+        <span class="tag" style="color:${esc(c.color)}"><i class="cat-dot" style="background:${esc(c.color)}"></i>${esc(c.name)}</span>
+        ${o.deadline ? `<span class="tag">${icon("calendar")}${esc(shortDate(o.deadline))}</span>` : ""}
+        <b class="goal-pct" style="color:${esc(c.color)}">${Math.round(p * 100)}%</b>
+      </div>
+      ${full ? `<h3>${esc(o.title)}</h3>` : `<a class="link-plain" href="#/objectif/${esc(o.id)}"><h3>${esc(o.title)} <span class="chev">${icon("chevronRight")}</span></h3></a>`}
+      ${bar(p, c.color)}
+      <small class="goal-meta">${subs.length ? `${subs.filter(s => s.done).length} / ${subs.length} sous-objectifs` : (o.done ? "Atteint ✅" : "Aucun sous-objectif")}</small>
+      ${shown.length ? `<div class="subs">${shown.map(s => subRow(o, s)).join("")}</div>` : ""}
+      ${!full && subs.length > shown.length ? `<a class="more" href="#/objectif/${esc(o.id)}">Voir les ${subs.length} sous-objectifs</a>` : ""}
+      ${!subs.length ? `<button type="button" class="btn ghost block mt" data-done="${esc(o.id)}">${o.done ? "Marquer comme non atteint" : "Marquer comme atteint"}</button>` : ""}
+    </article>`;
+}
 
-export const goalsView = {
-  title: "Objectifs",
-  async render() {
-    const goals = await db.getAll("goals");
-    const add = addBtn("add", "Créer un objectif");
-    if (!goals.length) return `${head("Vision", "Objectifs", "Annuels, mensuels et hebdomadaires.", add)}
-      ${empty("target", "Aucun objectif", "Crée ton premier objectif, découpe-le en étapes et suis ta progression.",
-        `<button type="button" class="btn primary" data-act="add">${icon("plus")}Créer un objectif</button>`)}`;
-    const filtered = levelFilter === "tous" ? goals : goals.filter(g => g.level === levelFilter);
-    const current = sortGoals(filtered.filter(g => g.status !== "termine"));
-    const done = filtered.filter(g => g.status === "termine").sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || ""));
-    const chips = [{ value: "tous", label: "Tous" }, ...GOAL_LEVELS.map(l => ({ ...l, label: l.value === "hebdo" ? "Hebdo" : l.label + "s" }))];
-    return `${head("Vision", "Objectifs", `${plural(goals.filter(g => g.status !== "termine").length, "objectif en cours", "objectifs en cours")}`, add)}
-      <div class="chips" role="tablist">${chips.map(c => `<button type="button" role="tab" class="chip${c.value === levelFilter ? " on" : ""}" aria-selected="${c.value === levelFilter}" data-act="filter" data-v="${c.value}">${esc(c.label)}</button>`).join("")}</div>
-      <p class="section-title">En cours</p>
-      ${current.length ? current.map(goalCard).join("") : `<div class="card soft"><p>Aucun objectif en cours${levelFilter !== "tous" ? " à ce niveau" : ""}.</p></div>`}
-      ${done.length ? `<p class="section-title">Terminés (${done.length})</p>${done.map(goalCard).join("")}` : ""}`;
+async function toggleSub(key) {
+  const [oid, sid] = key.split("|");
+  const o = await db.get("objectives", oid);
+  const s = o?.subs?.find(x => x.id === sid);
+  if (!s) return;
+  s.done = !s.done;
+  await db.put("objectives", o);
+  if (objProgress(o) >= 1 && s.done) toast("Objectif atteint ! 🏆", "success");
+}
+
+function bindCards(root) {
+  root.addEventListener("click", async e => {
+    const sb = e.target.closest("[data-sub]");
+    if (sb) { sb.classList.toggle("on"); navigator.vibrate?.(15); return toggleSub(sb.dataset.sub); }
+    const dn = e.target.closest("[data-done]");
+    if (dn) { const o = await db.get("objectives", dn.dataset.done); o.done = !o.done; await db.put("objectives", o); }
+  });
+}
+
+export default {
+  async render(params) {
+    const [cats, objectives] = await Promise.all([loadCategories(), db.getAll("objectives")]);
+    const cat = cats.some(c => c.id === params[0]) ? params[0] : "";
+    ctx = { cats, cat };
+    const list = objectives.filter(o => !cat || o.catId === cat)
+      .sort((a, b) => (objProgress(a) >= 1) - (objProgress(b) >= 1) || (a.createdAt || "").localeCompare(b.createdAt || ""));
+    const c = cat && catOf(cats, cat);
+    const p = cat && catProgress(objectives, cat);
+    return `
+      ${head("Progression", "Objectifs", addBtn("add", "Ajouter un objectif"))}
+      ${catChips(cats, cat)}
+      ${cat ? `<div class="card cat-sum" style="--c:${esc(c.color)}"><div class="cat-head"><b>${esc(c.name)}</b><b style="color:${esc(c.color)}">${Math.round(p.value * 100)}%</b></div>${bar(p.value, c.color)}<small class="goal-meta">${p.done} atteint(s) sur ${p.count}</small></div>` : ""}
+      ${list.length ? list.map(o => goalCard(o, cats)).join("")
+        : empty("target", "Aucun objectif", cat ? "Ajoute ton premier objectif dans cette catégorie." : "Fixe-toi un objectif et découpe-le en petites étapes à cocher.", `<button type="button" class="btn primary" data-act="add">${icon("plus")}Ajouter un objectif</button>`)}
+    `;
   },
-  mount(root, rerender) {
-    onActions(root, {
-      add: addGoal,
-      filter: (el) => { levelFilter = el.dataset.v; rerender(); }
-    });
+  mount(root) {
+    bindCards(root);
+    root.querySelectorAll('[data-act="add"]').forEach(b => b.addEventListener("click", () => goalForm(ctx.cats, null, ctx.cat)));
+    root.querySelectorAll("[data-cat]").forEach(b => b.addEventListener("click", () => { location.hash = `#/objectifs${b.dataset.cat ? "/" + b.dataset.cat : ""}`; }));
   }
 };
 
-export const goalDetailView = {
-  title: "Objectif",
-  tab: "objectifs",
-  async render([id]) {
-    const g = await db.get("goals", id);
-    if (!g) return notFound("#/objectifs", "Objectifs");
-    const p = goalProgress(g);
-    const steps = g.steps || [];
-    const isDone = g.status === "termine";
-    return `${back("#/objectifs", "Objectifs")}
-      ${head(`${label(GOAL_LEVELS, g.level)} · ${g.category}`, g.title, "", `<button type="button" class="btn-add ghost" data-act="edit" aria-label="Modifier">${icon("edit")}</button>`)}
-      <div class="card hero">
-        ${ring(p, { sub: isDone ? "terminé" : "progression" })}
-        <div>
-          <p class="tags"><span class="tag${g.priority === "haute" ? " hot" : ""}">Priorité ${esc(label(PRIORITIES, g.priority).toLowerCase())}</span> <span class="tag">${esc(label(GOAL_STATUS, g.status))}</span></p>
-          <p>${g.deadline ? `Échéance : ${esc(longDate(g.deadline))}` : "Pas d'échéance"}</p>
-          <p class="muted small">Créé le ${esc(shortDate(g.createdAt))}${g.completedAt ? ` · terminé le ${esc(shortDate(g.completedAt))}` : ""}</p>
-        </div>
-      </div>
-      ${g.description ? `<div class="card soft"><p class="prewrap">${esc(g.description)}</p></div>` : ""}
-
-      <p class="section-title">Étapes ${steps.length ? `(${steps.filter(s => s.done).length}/${steps.length})` : ""}</p>
-      <div class="list">
-        ${steps.map(s => `<div class="habit${s.done ? " done" : ""}">
-          <button type="button" class="check${s.done ? " on" : ""}" data-act="step" data-id="${esc(s.id)}" aria-pressed="${!!s.done}" aria-label="${s.done ? "Rouvrir" : "Terminer"} l'étape ${esc(s.title)}">${icon("tick")}</button>
-          <div class="habit-main"><b>${esc(s.title)}</b>${s.doneAt ? `<small>Fait le ${esc(shortDate(s.doneAt))}</small>` : ""}</div>
-          <button type="button" class="icon-btn" data-act="delStep" data-id="${esc(s.id)}" aria-label="Supprimer l'étape ${esc(s.title)}">×</button>
-        </div>`).join("")}
-      </div>
-      <form class="add-inline" data-form="step">
-        <input class="input" name="step" placeholder="Ajouter une étape…" aria-label="Nouvelle étape" autocomplete="off" maxlength="200">
-        <button type="submit" class="btn primary" aria-label="Ajouter l'étape">${icon("plus")}</button>
+let dctx = null;
+export const goalDetail = {
+  async render(params) {
+    const [cats, o] = await Promise.all([loadCategories(), db.get("objectives", params[0] || "")]);
+    dctx = { cats, o };
+    if (!o) return `<a class="back" href="#/objectifs">${icon("chevronLeft")}Objectifs</a>${empty("target", "Objectif introuvable", "Il a peut-être été supprimé.")}`;
+    return `
+      <a class="back" href="#/objectifs/${esc(o.catId)}">${icon("chevronLeft")}Objectifs</a>
+      ${goalCard(o, cats, { full: true })}
+      <form class="add-inline" data-form="sub">
+        <input class="input" name="t" placeholder="Ajouter un sous-objectif" autocomplete="off" aria-label="Nouveau sous-objectif">
+        <button class="btn primary" aria-label="Ajouter">${icon("plus")}</button>
       </form>
-      ${!steps.length && !isDone ? `<p class="hint">Sans étapes, tu peux régler la progression à la main.</p>
-        <button type="button" class="btn ghost block" data-act="manual">Mettre à jour la progression (${p} %)</button>` : ""}
-
-      <button type="button" class="btn ${isDone ? "ghost" : "primary"} block mt" data-act="status">${isDone ? "Rouvrir l'objectif" : `${icon("tick")}Marquer comme terminé`}</button>`;
+      ${(o.subs || []).length ? `<h2 class="section-title">Gérer les sous-objectifs</h2>
+        <div class="list">${o.subs.map(s => `<div class="row slim"><div><b>${esc(s.title)}</b></div>
+          <button type="button" class="icon-btn" data-rename="${esc(s.id)}" aria-label="Renommer">${icon("edit")}</button>
+          <button type="button" class="icon-btn" data-del="${esc(s.id)}" aria-label="Supprimer">${icon("trash")}</button></div>`).join("")}</div>` : ""}
+      <button type="button" class="btn ghost block mt" data-act="edit">${icon("edit")}Modifier l'objectif</button>
+    `;
   },
-  mount(root, rerender, [id]) {
-    const get = () => db.get("goals", id);
-    onActions(root, {
-      edit: async () => {
-        const g = await get();
-        const v = await formSheet({ title: "Modifier l'objectif", fields: goalFields(true), values: g, deletable: true });
-        if (!v) return;
-        if (v === "delete") { await db.remove("goals", id); toast("Objectif supprimé."); location.hash = "#/objectifs"; return; }
-        await saveGoal({ ...g, ...v });
-        toast("Objectif modifié.", "success");
-      },
-      step: async (el) => {
-        const g = await get();
-        g.steps = g.steps.map(s => s.id === el.dataset.id ? { ...s, done: !s.done, doneAt: !s.done ? new Date().toISOString() : null } : s);
-        if (g.steps.length && g.steps.every(s => s.done) && g.status !== "termine") {
-          await saveGoal(g);
-          if (await confirmDialog({ title: "Toutes les étapes sont faites 🎉", html: "<p>Marquer l'objectif comme terminé ?</p>", confirmLabel: "Terminer" }))
-            await saveGoal({ ...(await get()), status: "termine" });
-          return;
-        }
-        await saveGoal(g);
-      },
-      delStep: async (el) => {
-        const g = await get();
-        const s = g.steps.find(x => x.id === el.dataset.id);
-        if (!s || !(await confirmDialog({ title: "Supprimer cette étape ?", html: `<p>${esc(s.title)}</p>`, confirmLabel: "Supprimer", danger: true }))) return;
-        g.steps = g.steps.filter(x => x.id !== s.id);
-        await saveGoal(g);
-      },
-      manual: async () => {
-        const g = await get();
-        const v = await formSheet({ title: "Progression", fields: [{ name: "progress", label: "Avancement", type: "range", min: 0, max: 100, step: 5 }], values: { progress: goalProgress(g) } });
-        if (!v || v === "delete") return;
-        await saveGoal({ ...g, progress: v.progress, status: v.progress >= 100 ? "termine" : g.status });
-      },
-      status: async () => {
-        const g = await get();
-        await saveGoal({ ...g, status: g.status === "termine" ? "en-cours" : "termine" });
-        toast(g.status === "termine" ? "Objectif rouvert." : "Objectif terminé. Bravo !", "success");
-      }
-    });
-    root.querySelector('[data-form="step"]')?.addEventListener("submit", async e => {
+  mount(root) {
+    const { cats, o } = dctx;
+    if (!o) return;
+    bindCards(root);
+    root.querySelector('[data-act="edit"]').addEventListener("click", () => goalForm(cats, o));
+    root.querySelector('[data-form="sub"]').addEventListener("submit", async e => {
       e.preventDefault();
-      const input = e.target.elements.step;
-      const title = input.value.trim();
-      if (!title) return;
-      const g = await get();
-      g.steps = [...(g.steps || []), { id: db.uid(), title, done: false }];
-      await saveGoal(g);
-      setTimeout(() => root.querySelector('[data-form="step"] input')?.focus(), 50);
+      const t = e.target.elements.t.value.trim();
+      if (!t) return;
+      const cur = await db.get("objectives", o.id);
+      cur.subs = [...(cur.subs || []), { id: uid(), title: t, done: false }];
+      await db.put("objectives", cur);
+      setTimeout(() => document.querySelector('[data-form="sub"] input')?.focus({ preventScroll: true }), 80);
+    });
+    root.addEventListener("click", async e => {
+      const rn = e.target.closest("[data-rename]"), dl = e.target.closest("[data-del]");
+      if (!rn && !dl) return;
+      const cur = await db.get("objectives", o.id);
+      const s = cur.subs.find(x => x.id === (rn || dl).dataset[rn ? "rename" : "del"]);
+      if (rn) {
+        const r = await formSheet({ title: "Renommer", values: { title: s.title }, fields: [{ name: "title", label: "Sous-objectif", required: true }] });
+        if (!r) return;
+        s.title = r.title;
+      } else {
+        if (!await confirmDialog({ title: "Supprimer ce sous-objectif ?", html: `<p>${esc(s.title)}</p>`, confirmLabel: "Supprimer", danger: true })) return;
+        cur.subs = cur.subs.filter(x => x !== s);
+      }
+      await db.put("objectives", cur);
     });
   }
 };

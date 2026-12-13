@@ -1,44 +1,24 @@
-// Éléments de page partagés.
-import { icon } from "../icons.js";
+// Morceaux d'interface communs aux pages.
 import { esc } from "../util.js";
+import { icon } from "../icons.js";
 
-export const head = (eyebrow, title, sub = "", action = "") => `
+export const head = (eyebrow, title, action = "") => `
   <header class="page-head${action ? " with-action" : ""}">
-    <div>
-      <p class="eyebrow">${esc(eyebrow)}</p>
-      <h1>${esc(title)}</h1>
-      ${sub ? `<p>${esc(sub)}</p>` : ""}
-    </div>
-    ${action}
+    <div><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1></div>${action}
   </header>`;
 
-export const addBtn = (act, label = "Ajouter") =>
-  `<button type="button" class="btn-add" data-act="${act}" aria-label="${esc(label)}">${icon("plus")}</button>`;
+export const addBtn = (act, label) => `<button type="button" class="btn-add" data-act="${act}" aria-label="${esc(label)}">${icon("plus")}</button>`;
 
-export const empty = (ic, title, text, action = "") => `
-  <div class="card soft empty">
-    <div class="ico">${icon(ic)}</div>
-    <h3>${esc(title)}</h3>
-    <p>${esc(text)}</p>
-    ${action}
+export const empty = (ic, title, text, btn = "") => `
+  <div class="card empty"><span class="ico">${icon(ic)}</span><h3>${esc(title)}</h3><p>${esc(text)}</p>${btn}</div>`;
+
+export const bar = (value, color) => `<div class="bar"><i style="width:${Math.round(value * 100)}%;background:${esc(color)}"></i></div>`;
+
+// Catégories sous forme de puces de filtre.
+export const catChips = (cats, current, all = true) => `
+  <div class="chips" role="tablist">
+    ${all ? `<button type="button" class="chip ${!current ? "on" : ""}" data-cat="">Toutes</button>` : ""}
+    ${cats.map(c => `<button type="button" class="chip ${current === c.id ? "on" : ""}" data-cat="${esc(c.id)}" style="--c:${esc(c.color)}"><i class="cat-dot" style="background:${esc(c.color)}"></i>${esc(c.name)}</button>`).join("")}
   </div>`;
 
-export const back = (href, label) =>
-  `<a class="back" href="${href}"><span class="ico">${icon("chevronLeft")}</span>${esc(label)}</a>`;
-
-export const notFound = (href, label) => `${back(href, label)}
-  <div class="card soft empty"><h3>Élément introuvable</h3><p>Il a peut-être été supprimé.</p></div>`;
-
-// Délégation des clics : handlers = { act: (el, event) => … }
-export function onActions(root, handlers) {
-  root.addEventListener("click", async e => {
-    const el = e.target.closest("[data-act]");
-    if (!el || !root.contains(el)) return;
-    const fn = handlers[el.dataset.act];
-    if (!fn) return;
-    e.preventDefault();
-    try { await fn(el, e); } catch (err) { console.error(err); (await import("../ui.js")).toast("Une erreur est survenue. Réessaie.", "error"); }
-  });
-}
-
-export const catDot = (color) => `<span class="cat-dot" style="background:${color}"></span>`;
+export const catOptions = (cats) => cats.map(c => ({ value: c.id, label: c.name, color: c.color }));

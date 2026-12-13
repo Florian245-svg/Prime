@@ -11,33 +11,39 @@
 // plus tard à une éventuelle synchronisation cloud.
 
 export const DB_NAME = "prime";
-export const DB_VERSION = 1;
-export const EXPORT_FORMAT = 1;
+export const DB_VERSION = 2;
+export const EXPORT_FORMAT = 2;
 
-// Tous les magasins de l'application, créés dès maintenant pour les étapes suivantes.
+// Magasins de la nouvelle PRIME (v2).
 export const STORES = {
-  settings:       { keyPath: "key", label: "Paramètres" },
-  habits:         { keyPath: "id",  label: "Habitudes" },
-  habitLogs:      { keyPath: "id",  label: "Validations d'habitudes", indexes: [["habitId", "habitId"], ["date", "date"]] },
-  goals:          { keyPath: "id",  label: "Objectifs" },
-  vocab:          { keyPath: "id",  label: "Vocabulaire anglais" },
-  notes:          { keyPath: "id",  label: "Notes (psychologie, culture)", indexes: [["section", "section"]] },
-  books:          { keyPath: "id",  label: "Livres" },
-  focusSessions:  { keyPath: "id",  label: "Sessions Focus" },
-  journal:        { keyPath: "id",  label: "Journal", indexes: [["date", "date"]] },
-  reviews:        { keyPath: "id",  label: "Bilans" }
+  settings:   { keyPath: "key", label: "Paramètres" },
+  categories: { keyPath: "id",  label: "Catégories" },
+  tasks:      { keyPath: "id",  label: "Tâches", indexes: [["date", "date"]] },
+  objectives: { keyPath: "id",  label: "Objectifs" },
+  learn:      { keyPath: "id",  label: "Apprentissage", indexes: [["catId", "catId"]] }
+};
+
+// Magasins de l'ancienne PRIME (v1) : conservés tels quels, jamais supprimés.
+const LEGACY = {
+  habits: { keyPath: "id" }, habitLogs: { keyPath: "id", indexes: [["habitId", "habitId"], ["date", "date"]] },
+  goals: { keyPath: "id" }, vocab: { keyPath: "id" }, notes: { keyPath: "id", indexes: [["section", "section"]] },
+  books: { keyPath: "id" }, focusSessions: { keyPath: "id" }, journal: { keyPath: "id", indexes: [["date", "date"]] },
+  reviews: { keyPath: "id" }
+};
+
+const createStores = (db, defs) => {
+  for (const [name, def] of Object.entries(defs)) {
+    if (!db.objectStoreNames.contains(name)) {
+      const s = db.createObjectStore(name, { keyPath: def.keyPath });
+      for (const [idx, path] of def.indexes || []) s.createIndex(idx, path);
+    }
+  }
 };
 
 // Migrations : MIGRATIONS[n] fait passer la base de la version n-1 à la version n.
 const MIGRATIONS = {
-  1: (db) => {
-    for (const [name, def] of Object.entries(STORES)) {
-      if (!db.objectStoreNames.contains(name)) {
-        const s = db.createObjectStore(name, { keyPath: def.keyPath });
-        for (const [idx, path] of def.indexes || []) s.createIndex(idx, path);
-      }
-    }
-  }
+  1: (db) => createStores(db, { settings: { keyPath: "key" }, ...LEGACY }),
+  2: (db) => createStores(db, STORES)
 };
 
 let dbPromise = null;
@@ -138,7 +144,8 @@ export function validateBackup(obj) {
   const fail = (error) => ({ ok: false, error });
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return fail("Le fichier n'est pas une sauvegarde valide.");
   if (obj.app !== "PRIME") return fail("Ce fichier ne vient pas de PRIME.");
-  if (typeof obj.format !== "number" || obj.format > EXPORT_FORMAT) return fail("Cette sauvegarde vient d'une version plus récente de PRIME. Mets l'application à jour puis réessaie.");
+  if (typeof obj.format !== "number" || obj.format < 2) return fail("Cette sauvegarde vient de l'ancienne PRIME : elle n'est pas compatible avec la nouvelle.");
+  if (obj.format > EXPORT_FORMAT) return fail("Cette sauvegarde vient d'une version plus récente de PRIME. Mets l'application à jour puis réessaie.");
   if (!obj.data || typeof obj.data !== "object") return fail("La sauvegarde ne contient pas de données.");
   const counts = {};
   for (const [name, def] of Object.entries(STORES)) {

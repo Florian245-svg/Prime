@@ -1,250 +1,124 @@
-// PRIME — logique métier. Tous les chiffres sont calculés à partir des données réelles.
+// PRIME — logique métier : catégories, tâches, objectifs, apprentissage.
 import * as db from "./db.js";
-import { dayKey, parseDay, addDays, weekday, startOfWeek, pct } from "./util.js";
+import { dayKey } from "./util.js";
 
-export const CATEGORIES = ["Physique", "Business", "Discipline", "Intelligence", "Social", "Apparence", "Bien-être"];
-export const CATEGORY_COLORS = {
-  "Physique": "#E99A36", "Business": "#6FA8DC", "Discipline": "#E07A5F", "Intelligence": "#A78BFA",
-  "Social": "#73C69A", "Apparence": "#F2C14E", "Bien-être": "#5EC4C4"
-};
-export const catColor = c => CATEGORY_COLORS[c] || "#9299A6";
-
-export const GOAL_LEVELS = [
-  { value: "annuel", label: "Annuel" },
-  { value: "mensuel", label: "Mensuel" },
-  { value: "hebdo", label: "Hebdomadaire" }
+// Les 4 grandes catégories de l'accueil (toujours présentes).
+export const CORE = [
+  { id: "physique", name: "Physique", color: "#EF6461", order: 0 },
+  { id: "anglais", name: "Anglais", color: "#4F9DF7", order: 1 },
+  { id: "business", name: "Business", color: "#3FC98B", order: 2 },
+  { id: "psycho", name: "Psychologie", color: "#A97CF8", order: 3 }
 ];
-export const PRIORITIES = [
-  { value: "haute", label: "Haute" },
-  { value: "moyenne", label: "Moyenne" },
-  { value: "basse", label: "Basse" }
-];
-export const PRIORITY_RANK = { haute: 0, moyenne: 1, basse: 2 };
-export const GOAL_STATUS = [
-  { value: "en-cours", label: "En cours" },
-  { value: "en-pause", label: "En pause" },
-  { value: "termine", label: "Terminé" }
-];
-export const MOODS = [
-  { value: 1, emoji: "😞", label: "Difficile" },
-  { value: 2, emoji: "😕", label: "Moyen" },
-  { value: 3, emoji: "😐", label: "Neutre" },
-  { value: 4, emoji: "🙂", label: "Bien" },
-  { value: 5, emoji: "😄", label: "Excellent" }
-];
-export const BOOK_STATUS = [
-  { value: "a-lire", label: "À lire" },
-  { value: "en-cours", label: "En cours" },
-  { value: "termine", label: "Terminé" }
-];
+export const PALETTE = ["#EF6461", "#4F9DF7", "#3FC98B", "#A97CF8", "#E99A36", "#F4C542", "#2EC4C4", "#F06EAA", "#9AA3B2"];
+const FALLBACK = { id: "", name: "Sans catégorie", color: "#9AA3B2" };
 
-// Charge toutes les données nécessaires en une fois (volumes personnels : petits).
-export async function loadAll() {
-  const [habits, habitLogs, goals, focusSessions, journal, vocab, notes, books, reviews] = await Promise.all(
-    ["habits", "habitLogs", "goals", "focusSessions", "journal", "vocab", "notes", "books", "reviews"].map(s => db.getAll(s)));
-  const logSet = new Set(habitLogs.map(l => l.id));
-  return { habits, habitLogs, logSet, goals, focusSessions, journal, vocab, notes, books, reviews };
+let seeded = false;
+// Crée les 4 catégories de base au premier lancement (sans jamais écraser l'existant).
+export async function ensureCategories() {
+  if (seeded) return;
+  const have = new Set((await db.getAll("categories")).map(c => c.id));
+  for (const c of CORE) if (!have.has(c.id)) await db.put("categories", { ...c, core: true });
+  seeded = true;
 }
 
-// ---------- Habitudes ----------
-export const logId = (habitId, day) => `${habitId}_${day}`;
-const createdDay = h => (h.createdAt ? dayKey(new Date(h.createdAt)) : "0000-00-00");
+export async function loadCategories() {
+  await ensureCategories();
+  const cats = await db.getAll("categories");
+  return cats.sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.name.localeCompare(b.name));
+}
+export const catOf = (cats, id) => cats.find(c => c.id === id) || FALLBACK;
 
-// Une habitude est-elle prévue ce jour-là ?
-export function isDue(h, date) {
-  const k = dayKey(date);
-  if (k < createdDay(h)) return false;
-  const days = Array.isArray(h.days) && h.days.length ? h.days : [0, 1, 2, 3, 4, 5, 6];
-  return days.includes(weekday(date));
+// ---------- Tâches ----------
+export const sortTasks = (list) => list.sort((a, b) =>
+  (a.done - b.done) || (a.date || "").localeCompare(b.date || "") || (a.time || "99").localeCompare(b.time || "99") || a.title.localeCompare(b.title));
+
+// Moment de la tâche (en millisecondes), ou null si pas d'heure.
+export function taskAt(t) {
+  if (!t.date || !t.time) return null;
+  const [y, m, d] = t.date.split("-").map(Number);
+  const [h, min] = t.time.split(":").map(Number);
+  return new Date(y, m - 1, d, h, min).getTime();
 }
 
-export const isDone = (logSet, habitId, date) => logSet.has(logId(habitId, dayKey(date)));
-
-export async function toggleHabit(habitId, date = new Date()) {
-  const id = logId(habitId, dayKey(date));
-  const existing = await db.get("habitLogs", id);
-  if (existing) { await db.remove("habitLogs", id); return false; }
-  // L'identifiant unique (habitude + jour) garantit une seule validation par jour.
-  await db.put("habitLogs", { id, habitId, date: dayKey(date) });
-  return true;
-}
-
-export async function deleteHabit(habitId) {
-  const logs = (await db.getAll("habitLogs")).filter(l => l.habitId === habitId);
-  for (const l of logs) await db.remove("habitLogs", l.id);
-  await db.remove("habits", habitId);
-}
-
-// Prévu / fait sur une période [from, to] (dates incluses).
-export function rangeStats(habits, logSet, from, to, filter = () => true) {
-  let due = 0, done = 0;
-  const end = dayKey(to);
-  for (let d = new Date(from); dayKey(d) <= end; d = addDays(d, 1)) {
-    for (const h of habits) {
-      if (!filter(h) || !isDue(h, d)) continue;
-      due++;
-      if (isDone(logSet, h.id, d)) done++;
-    }
-  }
-  return { due, done, rate: pct(done, due) };
-}
-
-export const dayStats = (habits, logSet, date = new Date()) => rangeStats(habits, logSet, date, date);
-
-// Série en cours : jours prévus consécutifs validés (aujourd'hui non validé ne casse pas la série).
-export function streak(h, logSet, today = new Date()) {
-  let s = 0;
-  let d = new Date(today);
-  if (isDue(h, d) && !isDone(logSet, h.id, d)) d = addDays(d, -1);
-  for (let i = 0; i < 3650; i++, d = addDays(d, -1)) {
-    if (dayKey(d) < createdDay(h)) break;
-    if (!isDue(h, d)) continue;
-    if (isDone(logSet, h.id, d)) s++; else break;
-  }
-  return s;
-}
-
-export function bestStreak(h, habitLogs) {
-  const days = habitLogs.filter(l => l.habitId === h.id).map(l => l.date).sort();
-  if (!days.length) return 0;
-  const set = new Set(days);
-  let best = 0;
-  for (const k of days) {
-    // début de série : le jour prévu précédent n'est pas validé
-    let prev = addDays(parseDay(k), -1);
-    while (!isDue(h, prev) && dayKey(prev) >= createdDay(h)) prev = addDays(prev, -1);
-    if (set.has(dayKey(prev))) continue;
-    let n = 0, d = parseDay(k);
-    for (let i = 0; i < 3650; i++, d = addDays(d, 1)) {
-      if (!isDue(h, d)) continue;
-      if (set.has(dayKey(d))) n++; else break;
-    }
-    best = Math.max(best, n);
-  }
-  return best;
-}
-
-export const totalDone = (h, habitLogs) => habitLogs.filter(l => l.habitId === h.id).length;
-
-export function frequencyLabel(h) {
-  const days = Array.isArray(h.days) && h.days.length ? h.days : [0, 1, 2, 3, 4, 5, 6];
-  if (days.length === 7) return "Tous les jours";
-  if (days.length === 5 && [0, 1, 2, 3, 4].every(d => days.includes(d))) return "En semaine";
-  if (days.length === 2 && days.includes(5) && days.includes(6)) return "Le week-end";
-  const names = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
-  return days.slice().sort().map(d => names[d]).join(", ");
+export async function toggleTask(id) {
+  const t = await db.get("tasks", id);
+  if (!t) return;
+  t.done = !t.done;
+  t.doneAt = t.done ? new Date().toISOString() : null;
+  await db.put("tasks", t);
+  return t;
 }
 
 // ---------- Objectifs ----------
-export function goalProgress(g) {
-  if (g.status === "termine") return 100;
-  const steps = g.steps || [];
-  if (steps.length) return pct(steps.filter(s => s.done).length, steps.length);
-  return Math.max(0, Math.min(100, Number(g.progress) || 0));
+// Avancement d'un objectif entre 0 et 1 : part des sous-objectifs cochés.
+export function objProgress(o) {
+  const subs = o.subs || [];
+  if (!subs.length) return o.done ? 1 : 0;
+  return subs.filter(s => s.done).length / subs.length;
+}
+// Avancement d'une catégorie : moyenne de ses objectifs.
+export function catProgress(objectives, catId) {
+  const list = objectives.filter(o => o.catId === catId);
+  if (!list.length) return { value: 0, count: 0, done: 0 };
+  const value = list.reduce((s, o) => s + objProgress(o), 0) / list.length;
+  return { value, count: list.length, done: list.filter(o => objProgress(o) >= 1).length };
 }
 
-// Enregistre un objectif en gardant l'historique de progression (un point par jour).
-export async function saveGoal(goal) {
-  const g = { ...goal, steps: goal.steps || [] };
-  const p = goalProgress(g);
-  const history = (g.history || []).filter(x => x.date !== dayKey());
-  const last = history[history.length - 1];
-  if (!last || last.progress !== p) history.push({ date: dayKey(), progress: p });
-  g.history = history;
-  if (g.status === "termine" && !g.completedAt) g.completedAt = new Date().toISOString();
-  if (g.status !== "termine") g.completedAt = null;
-  return db.put("goals", g);
+// ---------- Apprentissage ----------
+export const LEARN_KINDS = {
+  note: { label: "Retenu", one: "note", front: "Ce que j'ai retenu", back: "Explication / traduction" },
+  fiche: { label: "Fiches", one: "fiche", front: "Titre de la leçon", back: "Contenu de la fiche" },
+  question: { label: "Questions", one: "question", front: "Question", back: "Réponse" }
+};
+
+// Choisit les cartes d'un exercice : d'abord celles à revoir, puis au hasard.
+export function pickQuiz(items, n = 10) {
+  const score = (it) => (it.known || 0) - (it.missed || 0) * 2 + Math.random() * 2;
+  return [...items].sort((a, b) => score(a) - score(b)).slice(0, n);
 }
 
-// Progression d'un objectif à une date donnée (d'après son historique).
-export function progressAt(g, day) {
-  let p = 0;
-  for (const h of g.history || []) if (h.date <= day) p = h.progress;
-  return p;
+// Petit nombre stable à partir d'un texte (même résultat toute la journée).
+const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+export function dailyPick(list, salt = "") {
+  if (!list.length) return null;
+  const sorted = [...list].sort((a, b) => a.id.localeCompare(b.id));
+  return sorted[hash(dayKey() + salt) % sorted.length];
 }
 
-export const activeGoals = goals => goals.filter(g => g.status !== "termine");
-
-export function sortGoals(goals) {
-  return goals.slice().sort((a, b) =>
-    (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) ||
-    (a.deadline || "9999").localeCompare(b.deadline || "9999") ||
-    (b.createdAt || "").localeCompare(a.createdAt || ""));
-}
-
-// Prochaines tâches = étapes non terminées des objectifs en cours.
-export function nextTasks(goals, limit = 4) {
-  const out = [];
-  for (const g of sortGoals(goals.filter(g => g.status === "en-cours"))) {
-    const s = (g.steps || []).find(s => !s.done);
-    if (s) out.push({ goal: g, step: s });
-  }
-  return out.slice(0, limit);
-}
-
-
-// ---------- Semaine ----------
-export function weekRange(start) {
-  const s = startOfWeek(start);
-  return { start: s, end: addDays(s, 6), next: addDays(s, 7) };
-}
-
-// Bilan d'une semaine, calculé uniquement à partir des données.
-export function weekReview(all, weekStartDate) {
-  const { start, end, next } = weekRange(weekStartDate);
-  const today = new Date();
-  const until = dayKey(end) > dayKey(today) ? today : end;
-  const hs = rangeStats(all.habits, all.logSet, start, until);
-  const s0 = dayKey(start), e0 = dayKey(end);
-
-  // Habitudes : taux par habitude sur la semaine
-  const perHabit = all.habits.map(h => ({ h, ...rangeStats([h], all.logSet, start, until) })).filter(x => x.due > 0);
-
-  // Objectifs ayant progressé pendant la semaine
-  const goalsProgressed = all.goals.map(g => {
-    const before = progressAt(g, dayKey(addDays(start, -1)));
-    const after = progressAt(g, e0);
-    return { g, before, after };
-  }).filter(x => x.after > x.before);
-  const goalsCompleted = all.goals.filter(g => g.completedAt && dayKey(new Date(g.completedAt)) >= s0 && dayKey(new Date(g.completedAt)) <= e0);
-
-  const journal = all.journal.filter(j => j.date >= s0 && j.date <= e0).sort((a, b) => a.date.localeCompare(b.date));
-
-  // Semaine précédente, pour comparer
-  const pStart = addDays(start, -7), pEnd = addDays(start, -1);
-  const prevHabits = rangeStats(all.habits, all.logSet, pStart, pEnd);
-
-  // Points positifs et axes d'amélioration : règles simples sur les vrais chiffres
-  const positives = [], improve = [];
-  if (hs.due) {
-    if (hs.rate >= 80) positives.push(`Excellente régularité : ${hs.rate} % de tes habitudes accomplies.`);
-    else if (hs.rate < 50) improve.push(`Régularité de ${hs.rate} % : vise moins d'habitudes, mais tenues chaque jour.`);
-    if (prevHabits.due && hs.rate > prevHabits.rate) positives.push(`Régularité en hausse (+${hs.rate - prevHabits.rate} points par rapport à la semaine précédente).`);
-    if (prevHabits.due && hs.rate < prevHabits.rate) improve.push(`Régularité en baisse (${hs.rate - prevHabits.rate} points par rapport à la semaine précédente).`);
-    const perfect = perHabit.filter(x => x.done === x.due);
-    if (perfect.length) positives.push(`100 % tenu : ${perfect.map(x => x.h.name).join(", ")}.`);
-    const weak = perHabit.filter(x => x.rate < 50).sort((a, b) => a.rate - b.rate)[0];
-    if (weak) improve.push(`« ${weak.h.name} » n'a été tenue que ${weak.done} fois sur ${weak.due}.`);
-  }
-  if (goalsCompleted.length) positives.push(`${goalsCompleted.length} objectif${goalsCompleted.length > 1 ? "s" : ""} terminé${goalsCompleted.length > 1 ? "s" : ""}.`);
-  else if (goalsProgressed.length) positives.push(`${goalsProgressed.length} objectif${goalsProgressed.length > 1 ? "s ont" : " a"} progressé.`);
-  else if (activeGoals(all.goals).length) improve.push("Aucun objectif n'a progressé : choisis une étape à avancer cette semaine.");
-  if (journal.length >= 3) positives.push(`${journal.length} entrées dans ton journal.`);
-
-  return { start, end, habits: hs, perHabit, goalsProgressed, goalsCompleted, journal, positives, improve, prevHabits };
-}
-
-// ---------- Niveau et expérience (symbolique, personnel) ----------
-export function experience(all) {
-  const stepsDone = all.goals.reduce((t, g) => t + (g.steps || []).filter(s => s.done).length, 0);
-  const goalsDone = all.goals.filter(g => g.status === "termine").length;
-  const vocabLearned = all.vocab.filter(v => v.learned).length;
-  const booksDone = all.books.filter(b => b.status === "termine").length;
-  const xp = Math.round(all.habitLogs.length * 10 + stepsDone * 15 + goalsDone * 100 + all.journal.length * 10 +
-    vocabLearned * 5 + all.notes.length * 5 + booksDone * 50);
-  // Niveau n atteint à 50 × n × (n − 1) XP : 0, 100, 300, 600, 1000…
-  let level = 1;
-  while (xp >= 50 * (level + 1) * level) level++;
-  const cur = 50 * level * (level - 1), nxt = 50 * (level + 1) * level;
-  return { xp, level, into: xp - cur, needed: nxt - cur, progress: pct(xp - cur, nxt - cur) };
-}
+// ---------- Mot encourageant du jour ----------
+export const QUOTES = [
+  "Chaque petite action d'aujourd'hui construit l'homme de demain.",
+  "La discipline, c'est choisir ce que tu veux le plus plutôt que ce que tu veux maintenant.",
+  "Tu n'as pas besoin d'être parfait, juste d'être régulier.",
+  "Un pas par jour, c'est 365 pas par an.",
+  "Le plus dur, c'est de commencer. Alors commence.",
+  "Ce que tu fais chaque jour compte plus que ce que tu fais de temps en temps.",
+  "Fais aujourd'hui ce que les autres ne veulent pas faire, demain tu vivras comme les autres ne peuvent pas.",
+  "La motivation te fait démarrer, l'habitude te fait continuer.",
+  "Tu es plus fort que tes excuses.",
+  "Les résultats viennent à ceux qui ne lâchent pas.",
+  "Petit à petit, l'oiseau fait son nid.",
+  "Concentre-toi sur le progrès, pas sur la perfection.",
+  "Ton futur toi te remerciera pour ce que tu fais aujourd'hui.",
+  "Le succès, c'est la somme de petits efforts répétés jour après jour.",
+  "Ne compte pas les jours, fais que les jours comptent.",
+  "Chaque expert a d'abord été un débutant.",
+  "La seule mauvaise séance, c'est celle que tu n'as pas faite.",
+  "Investis en toi : c'est le placement le plus rentable.",
+  "Tu n'échoues pas tant que tu n'abandonnes pas.",
+  "Aujourd'hui est une nouvelle chance de devenir meilleur.",
+  "Le confort est l'ennemi du progrès.",
+  "Sois fier de chaque petite victoire.",
+  "La constance bat le talent quand le talent n'est pas constant.",
+  "Ce qui se mesure s'améliore.",
+  "Un esprit qui apprend chaque jour ne vieillit jamais.",
+  "Agis comme la personne que tu veux devenir.",
+  "Les grandes choses ne se font jamais dans la zone de confort.",
+  "Le meilleur moment pour commencer, c'était hier. Le deuxième, c'est maintenant.",
+  "Ta seule limite, c'est toi.",
+  "Gagne la matinée, tu gagnes la journée.",
+  "Personne ne le fera à ta place. Et c'est une bonne nouvelle.",
+  "La douleur d'aujourd'hui, c'est la force de demain."
+];
+export const dailyQuote = () => QUOTES[hash(dayKey()) % QUOTES.length];

@@ -1,85 +1,73 @@
-// Accueil : tableau de bord du jour.
+// Accueil : mot du jour, 4 carrés de progression, tâches du jour, révision du jour.
+import * as db from "../db.js";
+import { esc, dayKey, todayLabel, greeting, plural } from "../util.js";
 import { icon } from "../icons.js";
-import { esc, todayLabel, greeting, startOfWeek, formatMinutes, plural, shortDate, dayKey } from "../util.js";
-import { getSetting } from "../db.js";
-import { loadAll, isDue, isDone, dayStats, streak, rangeStats, sortGoals, goalProgress, nextTasks } from "../data.js";
-import { ring, hbar } from "../charts.js";
-import { onActions } from "./common.js";
-import { habitRow, toggleHandler, addHabit } from "./habits.js";
+import { loadCategories, CORE, catProgress, catOf, dailyQuote, dailyPick, sortTasks } from "../data.js";
+import { bar, empty } from "./common.js";
+import { taskRow, taskForm, bindTasks } from "./taskui.js";
 
-export const homeView = {
-  title: "Accueil",
+let ctx = null;
+
+export default {
   async render() {
-    const [all, name] = await Promise.all([loadAll(), getSetting("name", "")]);
-    const today = new Date();
-    const st = dayStats(all.habits, all.logSet, today);
-    const due = all.habits.filter(h => isDue(h, today));
-    due.sort((a, b) => isDone(all.logSet, a.id, today) - isDone(all.logSet, b.id, today));
-    const priority = sortGoals(all.goals.filter(g => g.status === "en-cours")).slice(0, 3);
-    const tasks = nextTasks(all.goals, 4);
-    const ws = startOfWeek(today);
-    const week = rangeStats(all.habits, all.logSet, ws, today);
-    const stepsWeek = all.goals.reduce((t, g) => t + (g.steps || []).filter(s => s.done && s.doneAt && s.doneAt >= ws.toISOString()).length, 0);
+    const [cats, tasks, objectives, learn] = await Promise.all([
+      loadCategories(), db.getAll("tasks"), db.getAll("objectives"), db.getAll("learn")]);
+    const today = dayKey();
+    const todays = sortTasks(tasks.filter(t => t.date === today || (!t.done && t.date < today)));
+    const left = todays.filter(t => !t.done).length;
+    const review = dailyPick(learn.filter(l => l.kind !== "fiche"), "rev");
+    ctx = { cats, tasks };
 
-    let msg;
-    if (!all.habits.length) msg = "Commence par ajouter tes habitudes.";
-    else if (!st.due) msg = "Aucune habitude prévue aujourd'hui.";
-    else if (st.done === st.due) msg = "Toutes tes habitudes sont validées. Journée parfaite !";
-    else if (st.done === 0) msg = "Ta journée commence : une habitude à la fois.";
-    else msg = `Encore ${plural(st.due - st.done, "habitude")} pour une journée parfaite.`;
+    const squares = CORE.map(core => {
+      const c = cats.find(x => x.id === core.id) || core;
+      const p = catProgress(objectives, c.id);
+      return `
+        <a class="card square" href="#/objectifs/${esc(c.id)}" style="--c:${esc(c.color)}">
+          <span class="sq-name"><i class="cat-dot" style="background:${esc(c.color)}"></i>${esc(c.name)}</span>
+          <b>${Math.round(p.value * 100)}<small>%</small></b>
+          ${bar(p.value, c.color)}
+          <small class="sq-meta">${p.count ? `${p.done}/${plural(p.count, "objectif")}` : "Aucun objectif"}</small>
+        </a>`;
+    }).join("");
 
     return `
-      <div class="brand">
-        <img src="icon-192.png" alt="" width="34" height="34">
-        <div><b>PRIME</b><small>BECOME YOUR BEST SELF.</small></div>
+      <div class="brand-row">
+        <div class="brand"><img src="icon-192.png" alt=""><div><b>PRIME</b><small>BECOME YOUR BEST SELF</small></div></div>
+        <a class="icon-btn gear" href="#/reglages" aria-label="Réglages">${icon("settings")}</a>
       </div>
       <header class="page-head">
-        <div>
-          <p class="eyebrow">${esc(todayLabel(today))}</p>
-          <h1>${esc(greeting(today))}${name ? ` ${esc(name)}` : ""}</h1>
-          <p>${esc(msg)}</p>
-        </div>
+        <p class="eyebrow">${esc(todayLabel())}</p>
+        <h1>${esc(greeting())} 👊</h1>
       </header>
 
-      <div class="card hero">
-        ${ring(st.rate, { sub: "du jour" })}
-        <div>
-          <h2>Progression du jour</h2>
-          <p>${st.due ? `${st.done} / ${st.due} habitudes accomplies` : all.habits.length ? "Rien de prévu aujourd'hui." : "Ajoute une habitude pour lancer ton suivi."}</p>
-        </div>
+      <div class="card quote"><span class="ico">${icon("sparkle")}</span><p>${esc(dailyQuote())}</p></div>
+
+      <div class="grid-2 squares">${squares}</div>
+
+      <div class="section-row">
+        <h2 class="section-title">Aujourd'hui${todays.length ? ` · ${left ? `${left} à faire` : "tout est fait ✅"}` : ""}</h2>
+        <button type="button" class="link-btn" data-act="add">${icon("plus")}Ajouter</button>
       </div>
+      ${todays.length ? `<div class="list">${todays.map(t => taskRow(t, cats)).join("")}</div>`
+        : empty("list", "Rien de prévu aujourd'hui", "Ajoute une tâche pour organiser ta journée.", `<button type="button" class="btn primary" data-act="add">${icon("plus")}Ajouter une tâche</button>`)}
 
-      <p class="section-title">Habitudes du jour</p>
-      ${due.length
-        ? `<div class="list">${due.map(h => habitRow(h, isDone(all.logSet, h.id, today), `🔥 ${streak(h, all.logSet, today)}`)).join("")}</div>`
-        : `<div class="card soft"><p>${all.habits.length ? "Aucune habitude prévue aujourd'hui." : "Tu n'as pas encore d'habitude."}</p>
-           ${all.habits.length ? "" : `<button type="button" class="btn ghost block mt" data-act="addHabit">${icon("plus")}Ajouter une habitude</button>`}</div>`}
-
-      <p class="section-title">Objectifs prioritaires</p>
-      ${priority.length ? `<div class="list">${priority.map(g => {
-        const p = goalProgress(g);
-        return `<a class="row link goal-mini" href="#/objectif/${encodeURIComponent(g.id)}">
-          <div><b>${esc(g.title)}</b>${hbar(p)}<small>${p} %${g.deadline ? ` · échéance ${shortDate(g.deadline)}` : ""}</small></div>
-          <span class="chev">${icon("chevronRight")}</span></a>`;
-      }).join("")}</div>`
-        : `<a class="card soft link-card" href="#/objectifs"><p>Aucun objectif en cours. Fixe-toi un cap →</p></a>`}
-
-      ${tasks.length ? `<p class="section-title">Prochaines tâches</p>
-      <div class="list">${tasks.map(t => `<a class="row link" href="#/objectif/${encodeURIComponent(t.goal.id)}">
-          <span class="ico">${icon("target")}</span>
-          <div><b>${esc(t.step.title)}</b><small>${esc(t.goal.title)}</small></div>
-          <span class="chev">${icon("chevronRight")}</span></a>`).join("")}</div>` : ""}
-
-
-      <p class="section-title">Ma semaine</p>
-      <div class="grid-3">
-        <div class="card soft stat"><b>${week.due ? week.rate + "%" : "—"}</b><small>Régularité</small></div>
-        <div class="card soft stat"><b>${week.done}</b><small>Habitudes faites</small></div>
-        <div class="card soft stat"><b>${stepsWeek}</b><small>Étapes d'objectifs</small></div>
-      </div>
-      <a class="btn ghost block mt" href="#/bilan">${icon("calendar")}Voir le bilan de la semaine</a>`;
+      ${review ? `
+        <h2 class="section-title">À réviser aujourd'hui</h2>
+        <button type="button" class="card review" data-act="reveal" style="--c:${esc(catOf(cats, review.catId).color)}">
+          <small><i class="cat-dot" style="background:${esc(catOf(cats, review.catId).color)}"></i>${esc(catOf(cats, review.catId).name)}</small>
+          <b>${esc(review.front)}</b>
+          <span class="answer prewrap" hidden>${esc(review.back || "")}</span>
+          <em class="tap">Touche pour voir la réponse</em>
+        </button>` : ""}
+    `;
   },
   mount(root) {
-    onActions(root, { toggle: toggleHandler, addHabit });
+    bindTasks(root, ctx.cats, ctx.tasks);
+    root.querySelectorAll('[data-act="add"]').forEach(b => b.addEventListener("click", () => taskForm(ctx.cats)));
+    root.querySelector('[data-act="reveal"]')?.addEventListener("click", e => {
+      const card = e.currentTarget;
+      card.querySelector(".answer").hidden = false;
+      card.querySelector(".tap").hidden = true;
+    });
   }
 };

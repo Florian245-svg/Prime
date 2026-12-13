@@ -1,24 +1,16 @@
-// Registre des pages : #/nom/paramètre → views[nom].render([paramètre])
-import { homeView } from "./pages/home.js";
-import { habitsView, habitDetailView } from "./pages/habits.js";
-import { goalsView, goalDetailView } from "./pages/goals.js";
-import { knowledgeView, knowledgeSubView } from "./pages/knowledge.js";
-import { profileView } from "./pages/profile.js";
-import { journalView } from "./pages/journal.js";
-import { statsView, bilanView, bilansView } from "./pages/stats.js";
-import { sauvegardeView } from "./pages/backup.js";
+// Liste des pages de l'application.
+import home from "./pages/home.js";
+import tasks from "./pages/tasks.js";
+import goals, { goalDetail } from "./pages/goals.js";
+import learn, { quiz } from "./pages/learn.js";
+import settings from "./pages/settings.js";
 
 export const views = {
-  accueil: homeView,
-  objectifs: goalsView,
-  objectif: goalDetailView,
-  habitudes: habitsView,
-  habitude: habitDetailView,
-  knowledge: { ...knowledgeSubView, title: "Knowledge", tab: "knowledge" },
-  profil: profileView,
-  journal: journalView,
-  stats: statsView,
-  bilan: bilanView,
-  bilans: bilansView,
-  sauvegarde: sauvegardeView
+  accueil: { ...home, title: "Accueil" },
+  taches: { ...tasks, title: "Tâches" },
+  objectifs: { ...goals, title: "Objectifs" },
+  objectif: { ...goalDetail, title: "Objectif", tab: "objectifs" },
+  apprendre: { ...learn, title: "Apprendre" },
+  exo: { ...quiz, title: "Exercice", tab: "apprendre" },
+  reglages: { ...settings, title: "Réglages", tab: "accueil" }
 };
