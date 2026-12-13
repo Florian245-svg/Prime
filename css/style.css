@@ -427,3 +427,6 @@ button.hm { cursor: pointer; }
 .card a { color: var(--accent); }
 .btn > svg { width: 20px; height: 20px; flex: none; }
 .chip.big { padding: 0 8px; white-space: nowrap; }
+/* État vide : bouton centré, espacé du texte */
+.empty .btn { display: inline-flex; margin: 18px auto 0; }
+.page-head.with-action { align-items: center; }
