@@ -1,6 +1,6 @@
 // PRIME — logique métier : catégories, tâches, objectifs, apprentissage.
 import * as db from "./db.js";
-import { dayKey } from "./util.js";
+import { dayKey, parseDay, addDays, weekday } from "./util.js";
 
 // Les 4 grandes catégories de l'accueil (toujours présentes).
 export const CORE = [
@@ -40,13 +40,77 @@ export function taskAt(t) {
   return new Date(y, m - 1, d, h, min).getTime();
 }
 
-export async function toggleTask(id) {
+// ---------- Récurrence ----------
+export const REPEATS = [
+  { value: "", label: "Jamais" },
+  { value: "day", label: "Chaque jour" },
+  { value: "week", label: "Chaque semaine" },
+  { value: "month", label: "Chaque mois" },
+  { value: "days", label: "Jours choisis" }
+];
+const WD = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+export function repeatLabel(t) {
+  const d = parseDay(t.date);
+  switch (t.repeat) {
+    case "day": return "Chaque jour";
+    case "week": return `Chaque ${WD[d.getDay()]}`;
+    case "month": return `Le ${d.getDate()} de chaque mois`;
+    case "days": return (t.repeatDays || []).length === 7 ? "Chaque jour" : (t.repeatDays || []).map(i => ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"][i]).join(", ");
+    default: return "";
+  }
+}
+
+// La tâche a-t-elle lieu ce jour-là ? (clé "AAAA-MM-JJ")
+export function occursOn(t, k) {
+  if (!t.repeat) return t.date === k;
+  if (!t.date || k < t.date) return false;
+  const d = parseDay(k), s = parseDay(t.date);
+  switch (t.repeat) {
+    case "day": return true;
+    case "week": return d.getDay() === s.getDay();
+    case "month": {
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      return d.getDate() === Math.min(s.getDate(), last);
+    }
+    case "days": return (t.repeatDays || []).includes(weekday(d));
+    default: return false;
+  }
+}
+
+// Une occurrence = la tâche pour un jour précis (cochée ou non ce jour-là).
+export const occurrence = (t, k) => t.repeat
+  ? { ...t, date: k, done: !!(t.doneDates || {})[k], occ: k }
+  : { ...t, occ: k };
+
+export const tasksOn = (tasks, k) => tasks.filter(t => occursOn(t, k)).map(t => occurrence(t, k));
+
+// Prochaine occurrence à partir du jour k (inclus), sur 400 jours max.
+export function nextOccurrence(t, k) {
+  if (!t.repeat) return t.date >= k ? occurrence(t, t.date) : null;
+  let d = parseDay(k < t.date ? t.date : k);
+  for (let i = 0; i < 400; i++, d = addDays(d, 1)) {
+    const key = dayKey(d);
+    if (occursOn(t, key) && !(t.doneDates || {})[key]) return occurrence(t, key);
+  }
+  return null;
+}
+
+// Coche / décoche une tâche (pour un jour précis si elle se répète).
+export async function toggleTask(id, k) {
   const t = await db.get("tasks", id);
   if (!t) return;
-  t.done = !t.done;
-  t.doneAt = t.done ? new Date().toISOString() : null;
+  let done;
+  if (t.repeat) {
+    const dd = { ...(t.doneDates || {}) };
+    done = !dd[k];
+    if (done) dd[k] = true; else delete dd[k];
+    t.doneDates = dd;
+  } else {
+    t.done = done = !t.done;
+    t.doneAt = done ? new Date().toISOString() : null;
+  }
   await db.put("tasks", t);
-  return t;
+  return { ...t, done };
 }
 
 // ---------- Objectifs ----------

@@ -3,7 +3,8 @@
 // 2. App fermée : notification push envoyée par le petit serveur PRIME (Cloudflare).
 import * as db from "./db.js";
 import { esc } from "./util.js";
-import { taskAt, loadCategories, catOf } from "./data.js";
+import { taskAt, loadCategories, catOf, occursOn, occurrence } from "./data.js";
+import { dayKey, addDays } from "./util.js";
 
 // Adresse du serveur de notifications (remplie une fois le serveur en ligne).
 export const DEFAULT_SERVER = "https://prime-push.floriannicol-31.workers.dev";
@@ -75,17 +76,31 @@ export async function testPush() {
   await call("/test", { device: await deviceId() });
 }
 
+// Toutes les occurrences avec rappel entre maintenant et `days` jours (tâches répétées incluses).
+export function upcomingReminders(tasks, days = 14, from = Date.now() - 60000) {
+  const out = [];
+  const max = Date.now() + days * 86400000;
+  for (const t of tasks) {
+    if (!t.remind || !t.time) continue;
+    const keys = t.repeat ? Array.from({ length: days + 1 }, (_, i) => dayKey(addDays(new Date(), i))) : [t.date];
+    for (const k of keys) {
+      if (!occursOn(t, k)) continue;
+      const o = occurrence(t, k);
+      const at = taskAt(o);
+      if (o.done || !at || at <= from || at >= max) continue;
+      out.push({ o, at, key: t.repeat ? `${t.id}_${k}` : t.id });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
 // Envoie au serveur la liste des rappels à venir (remplace l'ancienne).
 export async function syncReminders() {
   if (!(await db.getSetting("pushOn", false)) || !(await serverUrl())) return;
   const [tasks, cats] = await Promise.all([db.getAll("tasks"), loadCategories()]);
-  const now = Date.now(), max = now + 60 * 86400000;
-  const reminders = tasks
-    .filter(t => t.remind && !t.done)
-    .map(t => ({ t, at: taskAt(t) }))
-    .filter(({ at }) => at && at > now - 60000 && at < max)
+  const reminders = upcomingReminders(tasks, 60)
     .slice(0, 200)
-    .map(({ t, at }) => ({ id: t.id, at, title: t.title, body: `${catOf(cats, t.catId).name} · ${t.time} — c'est l'heure !` }));
+    .map(({ o, at, key }) => ({ id: key, at, title: o.title, body: `${catOf(cats, o.catId).name} · ${o.time} — c'est l'heure !` }));
   await call("/schedule", { device: await deviceId(), reminders });
 }
 
@@ -134,10 +149,10 @@ async function checkDue() {
   const now = Date.now();
   let seen;
   try { seen = JSON.parse(localStorage.getItem(ALERTED) || "{}"); } catch { seen = {}; }
-  const due = tasks.filter(t => t.remind && !t.done && taskAt(t) && taskAt(t) <= now && taskAt(t) > now - 5 * 60000 && seen[t.id] !== taskAt(t));
+  const due = upcomingReminders(tasks, 1, now - 5 * 60000).filter(r => r.at <= now && seen[r.key] !== r.at);
   if (!due.length) return;
   const cats = await loadCategories();
-  for (const t of due) { seen[t.id] = taskAt(t); banner(t, catOf(cats, t.catId)); }
+  for (const r of due) { seen[r.key] = r.at; banner(r.o, catOf(cats, r.o.catId)); }
   chime();
   navigator.vibrate?.([200, 100, 200]);
   for (const k of Object.keys(seen)) if (seen[k] < now - 86400000) delete seen[k];

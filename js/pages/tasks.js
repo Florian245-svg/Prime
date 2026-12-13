@@ -2,7 +2,7 @@
 import * as db from "../db.js";
 import { esc, dayKey, parseDay, addDays, longDate } from "../util.js";
 import { icon } from "../icons.js";
-import { loadCategories, sortTasks } from "../data.js";
+import { loadCategories, sortTasks, tasksOn, nextOccurrence } from "../data.js";
 import { head, addBtn, empty, catChips } from "./common.js";
 import { taskRow, taskForm, bindTasks } from "./taskui.js";
 
@@ -22,14 +22,15 @@ export default {
     const start = addDays(parseDay(sel < today ? sel : today), -3);
     const strip = Array.from({ length: 21 }, (_, i) => {
       const d = addDays(start, i), k = dayKey(d);
-      const n = tasks.filter(t => t.date === k && !t.done).length;
+      const n = tasksOn(tasks, k).filter(t => !t.done).length;
       return `<a class="day-pill ${k === sel ? "on" : ""} ${k === today ? "today" : ""}" href="#/taches/${k}" ${k === sel ? 'aria-current="date"' : ""}>
         <small>${DAYS[d.getDay()]}</small><b>${d.getDate()}</b><i class="${n ? "has" : ""}"></i></a>`;
     }).join("");
 
-    const ofDay = sortTasks(tasks.filter(t => t.date === sel));
-    const late = sel === today ? sortTasks(tasks.filter(t => !t.done && t.date < today)) : [];
-    const upcoming = sortTasks(tasks.filter(t => !t.done && t.date > sel)).slice(0, 15);
+    const ofDay = sortTasks(tasksOn(tasks, sel));
+    const late = sel === today ? sortTasks(tasks.filter(t => !t.repeat && !t.done && t.date < today)) : [];
+    const nextDay = dayKey(addDays(parseDay(sel), 1));
+    const upcoming = sortTasks(tasks.map(t => nextOccurrence(t, nextDay)).filter(t => t && !t.done)).slice(0, 15);
 
     return `
       ${head("Organisation", "Tâches", addBtn("add", "Ajouter une tâche"))}

@@ -2,7 +2,7 @@
 import * as db from "../db.js";
 import { esc, dayKey, todayLabel, greeting, plural } from "../util.js";
 import { icon } from "../icons.js";
-import { loadCategories, CORE, catProgress, catOf, dailyPick, sortTasks } from "../data.js";
+import { loadCategories, CORE, catProgress, catOf, dailyPick, sortTasks, tasksOn } from "../data.js";
 import { bar, empty } from "./common.js";
 import { taskRow, taskForm, bindTasks } from "./taskui.js";
 
@@ -13,7 +13,7 @@ export default {
     const [cats, tasks, objectives, learn] = await Promise.all([
       loadCategories(), db.getAll("tasks"), db.getAll("objectives"), db.getAll("learn")]);
     const today = dayKey();
-    const todays = sortTasks(tasks.filter(t => t.date === today || (!t.done && t.date < today)));
+    const todays = sortTasks([...tasksOn(tasks, today), ...tasks.filter(t => !t.repeat && !t.done && t.date < today)]);
     const left = todays.filter(t => !t.done).length;
     const review = dailyPick(learn.filter(l => l.kind !== "fiche"), "rev");
     ctx = { cats, tasks };

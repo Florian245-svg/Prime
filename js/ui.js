@@ -86,7 +86,8 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
           input = `<input id="${id}" name="${f.name}" type="${f.type || "text"}" value="${esc(v)}" ${req} ${ph} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} ${f.list ? `list="${id}-list"` : ""} autocomplete="off">` +
             (f.list ? `<datalist id="${id}-list">${f.list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>` : "");
       }
-      return `<div class="field"><label for="${id}">${esc(f.label)}${f.required || f.type === "toggle" || f.type === "colors" || f.noOpt ? "" : ' <small>(facultatif)</small>'}</label>${input}${f.help ? `<small class="help">${esc(f.help)}</small>` : ""}</div>`;
+      const cond = f.showIf ? ` data-showif="${esc(f.showIf[0])}" data-showval="${esc(f.showIf[1])}"` : "";
+      return `<div class="field"${cond}><label for="${id}">${esc(f.label)}${f.required || f.type === "toggle" || f.type === "colors" || f.noOpt ? "" : ' <small>(facultatif)</small>'}</label>${input}${f.help ? `<small class="help">${esc(f.help)}</small>` : ""}</div>`;
     };
     wrap.innerHTML = `
       <form class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" novalidate>
@@ -107,6 +108,12 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
       resolve(val);
     };
     const onKey = (e) => { if (e.key === "Escape") close(null); };
+    // Champs affichés seulement selon la valeur d'un autre champ.
+    const applyShow = () => form.querySelectorAll("[data-showif]").forEach(el => {
+      el.hidden = form.elements[el.dataset.showif]?.value !== el.dataset.showval;
+    });
+    form.addEventListener("change", applyShow);
+    applyShow();
     form.querySelectorAll('input[type="range"]').forEach(r => r.addEventListener("input", () => { r.nextElementSibling.textContent = r.value + "%"; }));
     wrap.addEventListener("click", async e => {
       if (e.target === wrap) return close(null);
@@ -129,7 +136,7 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
         else if (f.type === "number" || f.type === "range") { const raw = form.elements[f.name].value; out[f.name] = raw === "" ? null : Number(raw); }
         else out[f.name] = form.elements[f.name].value.trim();
         const empty = out[f.name] === "" || out[f.name] === false || out[f.name] === null || (Array.isArray(out[f.name]) && !out[f.name].length);
-        if (f.required && empty) {
+        if (f.required && empty && !form.querySelector(`#f-${f.name}`)?.closest("[hidden]")) {
           const err = form.querySelector(".form-error");
           err.textContent = f.type === "days" ? "Choisis au moins un jour." : `Le champ « ${f.label} » est obligatoire.`;
           err.hidden = false;
