@@ -1,5 +1,5 @@
 // PRIME — serveur de notifications.
-// Reçoit les rappels des tâches depuis l'app et envoie une notification push à l'heure dite.
+// Sert aussi à Evolift (fin du repos). Reçoit les rappels depuis les apps et envoie une notification push à l'heure dite.
 // Tout est stocké dans un seul Durable Object (SQLite) qui se réveille tout seul (alarme).
 import { DurableObject } from "cloudflare:workers";
 
@@ -88,6 +88,8 @@ export class Hub extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, sub TEXT NOT NULL, updated INTEGER)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS reminders (device TEXT, rid TEXT, at INTEGER, title TEXT, body TEXT, PRIMARY KEY (device, rid))`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`);
+    // Lien à ouvrir au toucher de la notification (ajouté pour Evolift).
+    try { this.sql.exec(`ALTER TABLE reminders ADD COLUMN url TEXT`); } catch (e) { /* colonne déjà là */ }
   }
 
   async vapid() {
@@ -124,14 +126,16 @@ export class Hub extends DurableObject {
         for (const r of list) {
           const at = Number(r.at);
           if (!r.id || !Number.isFinite(at)) continue;
-          this.sql.exec(`INSERT OR REPLACE INTO reminders (device, rid, at, title, body) VALUES (?, ?, ?, ?, ?)`,
-            device, String(r.id).slice(0, 64), at, String(r.title || "PRIME").slice(0, 140), String(r.body || "").slice(0, 200));
+          const link = typeof r.url === "string" && r.url.startsWith("./") ? r.url.slice(0, 200) : null;
+          this.sql.exec(`INSERT OR REPLACE INTO reminders (device, rid, at, title, body, url) VALUES (?, ?, ?, ?, ?, ?)`,
+            device, String(r.id).slice(0, 64), at, String(r.title || "PRIME").slice(0, 140), String(r.body || "").slice(0, 200), link);
         }
         await this.planAlarm();
         return json({ ok: true, count: list.length });
       }
       if (path === "/test") {
-        const res = await this.push(device, { title: "PRIME", body: "Les notifications marchent ! 🔔", tag: "test" });
+        const app = String(data.app || "PRIME").slice(0, 30);
+        const res = await this.push(device, { title: app, body: "Les notifications marchent ! 🔔", tag: "test", url: "./" });
         return json({ ok: res });
       }
       return json({ error: "not found" }, 404);
@@ -161,12 +165,12 @@ export class Hub extends DurableObject {
 
   async alarm() {
     const now = Date.now();
-    const due = this.sql.exec(`SELECT device, rid, at, title, body FROM reminders WHERE at <= ?`, now + 1000).toArray();
+    const due = this.sql.exec(`SELECT device, rid, at, title, body, url FROM reminders WHERE at <= ?`, now + 1000).toArray();
     for (const r of due) {
       this.sql.exec(`DELETE FROM reminders WHERE device = ? AND rid = ?`, r.device, r.rid);
       // Un rappel en retard de plus d'une heure n'est plus envoyé.
       if (r.at < now - 3600000) continue;
-      try { await this.push(r.device, { title: r.title, body: r.body, tag: r.rid, url: "./#/taches" }); } catch (e) { console.log("push error", e); }
+      try { await this.push(r.device, { title: r.title, body: r.body, tag: r.rid, url: r.url || "./#/taches" }); } catch (e) { console.log("push error", e); }
     }
     await this.planAlarm();
   }
