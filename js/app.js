@@ -3,6 +3,7 @@ import { icon } from "./icons.js";
 import { views } from "./views.js";
 import { openDB, onChange } from "./db.js";
 import { toast } from "./ui.js";
+import { startReminders } from "./notify.js";
 
 const DEFAULT = "accueil";
 const viewEl = document.getElementById("view");
@@ -67,7 +68,7 @@ document.addEventListener("visibilitychange", () => {
 
 openDB()
   .catch(e => toast(`Stockage indisponible : ${e.message}`, "error"))
-  .finally(() => render(true));
+  .finally(() => { render(true); startReminders(); });
 
 // Hors connexion + installation.
 if ("serviceWorker" in navigator) {

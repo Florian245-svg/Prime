@@ -1,0 +1,29 @@
+# Met en ligne le serveur de notifications de PRIME sur Cloudflare (offre gratuite).
+# Il faut 2 secrets dans le dépôt : CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID.
+name: Serveur de notifications
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/deploy-push.yml"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier les secrets
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+            echo "::notice::Secrets Cloudflare pas encore ajoutés : mise en ligne ignorée."
+            echo "skip=1" >> "$GITHUB_ENV"
+          fi
+      - name: Mettre en ligne
+        if: env.skip != '1'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server

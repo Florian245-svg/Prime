@@ -1,7 +1,7 @@
 {
   "name": "PRIME",
   "short_name": "PRIME",
-  "description": "Become your best self. Habitudes, objectifs, connaissances et progression personnelle.",
+  "description": "Become your best self. Tâches, objectifs et apprentissage.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

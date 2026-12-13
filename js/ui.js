@@ -18,7 +18,7 @@ export function toast(message, type = "info") {
 }
 
 // Fenêtre de confirmation. Renvoie une promesse : true si confirmé.
-export function confirmDialog({ title, html = "", confirmLabel = "Confirmer", danger = false }) {
+export function confirmDialog({ title, html = "", confirmLabel = "Confirmer", cancelLabel = "Annuler", danger = false }) {
   document.getElementById("toast")?.classList.remove("show");
   return new Promise(resolve => {
     const wrap = document.createElement("div");
@@ -28,7 +28,7 @@ export function confirmDialog({ title, html = "", confirmLabel = "Confirmer", da
         <h2 id="modal-title">${esc(title)}</h2>
         <div class="modal-body">${html}</div>
         <div class="modal-actions">
-          <button type="button" class="btn ghost" data-act="cancel">Annuler</button>
+          <button type="button" class="btn ghost" data-act="cancel">${esc(cancelLabel)}</button>
           <button type="button" class="btn ${danger ? "danger" : "primary"}" data-act="ok">${esc(confirmLabel)}</button>
         </div>
       </div>`;
@@ -75,13 +75,18 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
           input = `<div class="days" id="${id}">${["L", "M", "M", "J", "V", "S", "D"].map((d, i) =>
             `<label class="day"><input type="checkbox" name="${f.name}" value="${i}" ${sel.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>`; break;
         }
+        case "colors":
+          input = `<div class="swatches" id="${id}">${f.options.map(o =>
+            `<label class="swatch"><input type="radio" name="${f.name}" value="${esc(o.value)}" ${String(o.value) === String(v) ? "checked" : ""}><span style="--c:${esc(o.color)}">${o.label ? esc(o.label) : ""}</span></label>`).join("")}</div>`; break;
+        case "toggle":
+          input = `<label class="toggle"><input type="checkbox" id="${id}" name="${f.name}" ${v ? "checked" : ""}><span></span><em>${esc(f.text || "")}</em></label>`; break;
         case "range":
           input = `<div class="range"><input type="range" id="${id}" name="${f.name}" min="${f.min ?? 0}" max="${f.max ?? 100}" step="${f.step ?? 5}" value="${esc(v || 0)}"><output>${esc(v || 0)}%</output></div>`; break;
         default:
           input = `<input id="${id}" name="${f.name}" type="${f.type || "text"}" value="${esc(v)}" ${req} ${ph} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} ${f.list ? `list="${id}-list"` : ""} autocomplete="off">` +
             (f.list ? `<datalist id="${id}-list">${f.list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>` : "");
       }
-      return `<div class="field"><label for="${id}">${esc(f.label)}${f.required ? "" : ' <small>(facultatif)</small>'}</label>${input}${f.help ? `<small class="help">${esc(f.help)}</small>` : ""}</div>`;
+      return `<div class="field"><label for="${id}">${esc(f.label)}${f.required || f.type === "toggle" || f.type === "colors" || f.noOpt ? "" : ' <small>(facultatif)</small>'}</label>${input}${f.help ? `<small class="help">${esc(f.help)}</small>` : ""}</div>`;
     };
     wrap.innerHTML = `
       <form class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" novalidate>
@@ -118,10 +123,12 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
       e.preventDefault();
       const out = {};
       for (const f of fields) {
-        if (f.type === "days") out[f.name] = [...form.querySelectorAll(`input[name="${f.name}"]:checked`)].map(i => Number(i.value));
+        if (f.type === "colors") out[f.name] = form.querySelector(`input[name="${f.name}"]:checked`)?.value ?? "";
+        else if (f.type === "toggle") out[f.name] = form.elements[f.name].checked;
+        else if (f.type === "days") out[f.name] = [...form.querySelectorAll(`input[name="${f.name}"]:checked`)].map(i => Number(i.value));
         else if (f.type === "number" || f.type === "range") { const raw = form.elements[f.name].value; out[f.name] = raw === "" ? null : Number(raw); }
         else out[f.name] = form.elements[f.name].value.trim();
-        const empty = out[f.name] === "" || out[f.name] === null || (Array.isArray(out[f.name]) && !out[f.name].length);
+        const empty = out[f.name] === "" || out[f.name] === false || out[f.name] === null || (Array.isArray(out[f.name]) && !out[f.name].length);
         if (f.required && empty) {
           const err = form.querySelector(".form-error");
           err.textContent = f.type === "days" ? "Choisis au moins un jour." : `Le champ « ${f.label} » est obligatoire.`;
@@ -135,6 +142,6 @@ export function formSheet({ title, fields, values = {}, submitLabel = "Enregistr
     document.addEventListener("keydown", onKey);
     document.body.appendChild(wrap);
     requestAnimationFrame(() => wrap.classList.add("show"));
-    setTimeout(() => form.querySelector("input:not([type=checkbox]):not([type=range]), textarea")?.focus({ preventScroll: true }), 250);
+    setTimeout(() => form.querySelector("input:not([type=checkbox]):not([type=range]):not([type=radio]), textarea")?.focus({ preventScroll: true }), 250);
   });
 }
