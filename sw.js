@@ -1,7 +1,7 @@
 // PRIME : fonctionne hors connexion + reçoit les notifications des tâches.
 // Change VERSION à chaque mise à jour. Le service worker ne touche JAMAIS aux données
 // (IndexedDB) : il ne gère que les fichiers de l'application.
-const VERSION = "prime-v7";
+const VERSION = "prime-v8";
 const FILES = [
   "./", "./index.html", "./manifest.webmanifest", "./css/style.css",
   "./js/app.js", "./js/views.js", "./js/db.js", "./js/data.js", "./js/ui.js", "./js/util.js", "./js/icons.js", "./js/notify.js",

@@ -6,7 +6,7 @@ import { esc } from "./util.js";
 import { taskAt, loadCategories, catOf } from "./data.js";
 
 // Adresse du serveur de notifications (remplie une fois le serveur en ligne).
-export const DEFAULT_SERVER = "";
+export const DEFAULT_SERVER = "https://prime-push.floriannicol-31.workers.dev";
 
 export const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 export const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
