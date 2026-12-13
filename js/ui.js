@@ -50,3 +50,91 @@ export function confirmDialog({ title, html = "", confirmLabel = "Confirmer", da
     wrap.querySelector('[data-act="cancel"]').focus();
   });
 }
+
+// Formulaire dans une fenêtre. Renvoie les valeurs, "delete" si suppression, ou null si annulé.
+// fields: [{ name, label, type: text|textarea|select|date|number|days|range, options:[{value,label}], required, placeholder, min, max }]
+export function formSheet({ title, fields, values = {}, submitLabel = "Enregistrer", deletable = false }) {
+  document.getElementById("toast")?.classList.remove("show");
+  return new Promise(resolve => {
+    const wrap = document.createElement("div");
+    wrap.className = "modal-wrap";
+    const fieldHtml = (f) => {
+      const v = values[f.name] ?? f.default ?? "";
+      const id = `f-${f.name}`;
+      const req = f.required ? "required" : "";
+      const ph = f.placeholder ? `placeholder="${esc(f.placeholder)}"` : "";
+      let input;
+      switch (f.type) {
+        case "textarea":
+          input = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 3}" ${req} ${ph}>${esc(v)}</textarea>`; break;
+        case "select":
+          input = `<select id="${id}" name="${f.name}" ${req}>${f.options.map(o =>
+            `<option value="${esc(o.value)}" ${String(o.value) === String(v) ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`; break;
+        case "days": {
+          const sel = Array.isArray(v) ? v : [0, 1, 2, 3, 4, 5, 6];
+          input = `<div class="days" id="${id}">${["L", "M", "M", "J", "V", "S", "D"].map((d, i) =>
+            `<label class="day"><input type="checkbox" name="${f.name}" value="${i}" ${sel.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>`; break;
+        }
+        case "range":
+          input = `<div class="range"><input type="range" id="${id}" name="${f.name}" min="${f.min ?? 0}" max="${f.max ?? 100}" step="${f.step ?? 5}" value="${esc(v || 0)}"><output>${esc(v || 0)}%</output></div>`; break;
+        default:
+          input = `<input id="${id}" name="${f.name}" type="${f.type || "text"}" value="${esc(v)}" ${req} ${ph} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} ${f.list ? `list="${id}-list"` : ""} autocomplete="off">` +
+            (f.list ? `<datalist id="${id}-list">${f.list.map(x => `<option value="${esc(x)}">`).join("")}</datalist>` : "");
+      }
+      return `<div class="field"><label for="${id}">${esc(f.label)}${f.required ? "" : ' <small>(facultatif)</small>'}</label>${input}${f.help ? `<small class="help">${esc(f.help)}</small>` : ""}</div>`;
+    };
+    wrap.innerHTML = `
+      <form class="modal sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" novalidate>
+        <h2 id="sheet-title">${esc(title)}</h2>
+        <div class="fields">${fields.map(fieldHtml).join("")}</div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-act="cancel">Annuler</button>
+          <button type="submit" class="btn primary">${esc(submitLabel)}</button>
+        </div>
+        ${deletable ? '<button type="button" class="btn link-danger" data-act="delete">Supprimer</button>' : ""}
+      </form>`;
+    const form = wrap.querySelector("form");
+    const close = (val) => {
+      wrap.classList.remove("show");
+      document.removeEventListener("keydown", onKey);
+      setTimeout(() => wrap.remove(), 200);
+      resolve(val);
+    };
+    const onKey = (e) => { if (e.key === "Escape") close(null); };
+    form.querySelectorAll('input[type="range"]').forEach(r => r.addEventListener("input", () => { r.nextElementSibling.textContent = r.value + "%"; }));
+    wrap.addEventListener("click", async e => {
+      if (e.target === wrap) return close(null);
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      if (act === "cancel") close(null);
+      if (act === "delete") {
+        wrap.style.visibility = "hidden";
+        const ok = await confirmDialog({ title: "Supprimer ?", html: "<p>Cette action est irréversible.</p>", confirmLabel: "Supprimer", danger: true });
+        wrap.style.visibility = "";
+        if (ok) close("delete");
+      }
+    });
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      const out = {};
+      for (const f of fields) {
+        if (f.type === "days") out[f.name] = [...form.querySelectorAll(`input[name="${f.name}"]:checked`)].map(i => Number(i.value));
+        else if (f.type === "number" || f.type === "range") { const raw = form.elements[f.name].value; out[f.name] = raw === "" ? null : Number(raw); }
+        else out[f.name] = form.elements[f.name].value.trim();
+        const empty = out[f.name] === "" || out[f.name] === null || (Array.isArray(out[f.name]) && !out[f.name].length);
+        if (f.required && empty) {
+          const err = form.querySelector(".form-error");
+          err.textContent = f.type === "days" ? "Choisis au moins un jour." : `Le champ « ${f.label} » est obligatoire.`;
+          err.hidden = false;
+          form.elements[f.name]?.focus?.();
+          return;
+        }
+      }
+      close(out);
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add("show"));
+    setTimeout(() => form.querySelector("input:not([type=checkbox]):not([type=range]), textarea")?.focus({ preventScroll: true }), 250);
+  });
+}

@@ -1,8 +1,8 @@
 // Page Sauvegarde : export et restauration de toutes les données.
-import { icon } from "./icons.js";
-import { esc } from "./util.js";
-import { exportAll, validateBackup, importAll, getSetting, setSetting, totalRecords, STORES } from "./db.js";
-import { toast, confirmDialog } from "./ui.js";
+import { icon } from "../icons.js";
+import { esc } from "../util.js";
+import { exportAll, validateBackup, importAll, getSetting, setSetting, totalRecords, STORES } from "../db.js";
+import { toast, confirmDialog } from "../ui.js";
 
 export const BACKUP_REMINDER_DAYS = 7;
 
