@@ -182,10 +182,6 @@ export function nextTasks(goals, limit = 4) {
   return out.slice(0, limit);
 }
 
-// ---------- Focus ----------
-export const focusMinutes = (sessions, from = null, to = null) => sessions
-  .filter(s => (!from || s.startedAt >= from.toISOString()) && (!to || s.startedAt < to.toISOString()))
-  .reduce((t, s) => t + (s.durationSec || 0) / 60, 0);
 
 // ---------- Semaine ----------
 export function weekRange(start) {
@@ -212,14 +208,11 @@ export function weekReview(all, weekStartDate) {
   }).filter(x => x.after > x.before);
   const goalsCompleted = all.goals.filter(g => g.completedAt && dayKey(new Date(g.completedAt)) >= s0 && dayKey(new Date(g.completedAt)) <= e0);
 
-  const focus = focusMinutes(all.focusSessions, start, next);
-  const focusCount = all.focusSessions.filter(s => s.startedAt >= start.toISOString() && s.startedAt < next.toISOString()).length;
   const journal = all.journal.filter(j => j.date >= s0 && j.date <= e0).sort((a, b) => a.date.localeCompare(b.date));
 
   // Semaine précédente, pour comparer
   const pStart = addDays(start, -7), pEnd = addDays(start, -1);
   const prevHabits = rangeStats(all.habits, all.logSet, pStart, pEnd);
-  const prevFocus = focusMinutes(all.focusSessions, pStart, start);
 
   // Points positifs et axes d'amélioration : règles simples sur les vrais chiffres
   const positives = [], improve = [];
@@ -236,21 +229,18 @@ export function weekReview(all, weekStartDate) {
   if (goalsCompleted.length) positives.push(`${goalsCompleted.length} objectif${goalsCompleted.length > 1 ? "s" : ""} terminé${goalsCompleted.length > 1 ? "s" : ""}.`);
   else if (goalsProgressed.length) positives.push(`${goalsProgressed.length} objectif${goalsProgressed.length > 1 ? "s ont" : " a"} progressé.`);
   else if (activeGoals(all.goals).length) improve.push("Aucun objectif n'a progressé : choisis une étape à avancer cette semaine.");
-  if (focus >= 1 && focus > prevFocus) positives.push(`Plus de temps en Focus que la semaine précédente.`);
-  else if (prevFocus >= 1 && focus < prevFocus) improve.push(`Moins de temps en Focus que la semaine précédente.`);
   if (journal.length >= 3) positives.push(`${journal.length} entrées dans ton journal.`);
 
-  return { start, end, habits: hs, perHabit, goalsProgressed, goalsCompleted, focus, focusCount, journal, positives, improve, prevHabits, prevFocus };
+  return { start, end, habits: hs, perHabit, goalsProgressed, goalsCompleted, journal, positives, improve, prevHabits };
 }
 
 // ---------- Niveau et expérience (symbolique, personnel) ----------
 export function experience(all) {
   const stepsDone = all.goals.reduce((t, g) => t + (g.steps || []).filter(s => s.done).length, 0);
   const goalsDone = all.goals.filter(g => g.status === "termine").length;
-  const focusMin = focusMinutes(all.focusSessions);
   const vocabLearned = all.vocab.filter(v => v.learned).length;
   const booksDone = all.books.filter(b => b.status === "termine").length;
-  const xp = Math.round(all.habitLogs.length * 10 + stepsDone * 15 + goalsDone * 100 + focusMin + all.journal.length * 10 +
+  const xp = Math.round(all.habitLogs.length * 10 + stepsDone * 15 + goalsDone * 100 + all.journal.length * 10 +
     vocabLearned * 5 + all.notes.length * 5 + booksDone * 50);
   // Niveau n atteint à 50 × n × (n − 1) XP : 0, 100, 300, 600, 1000…
   let level = 1;

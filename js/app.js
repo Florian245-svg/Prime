@@ -3,7 +3,6 @@ import { icon } from "./icons.js";
 import { views } from "./views.js";
 import { openDB, onChange } from "./db.js";
 import { toast } from "./ui.js";
-import { finalizeFocusIfDone } from "./pages/focus.js";
 
 const DEFAULT = "accueil";
 const viewEl = document.getElementById("view");
@@ -63,11 +62,10 @@ onChange(() => { clearTimeout(pending); pending = setTimeout(() => render(false)
 
 // En revenant sur l'app (iPhone déverrouillé, changement de jour…), on rafraîchit.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") finalizeFocusIfDone().finally(() => render(false));
+  if (document.visibilityState === "visible") render(false);
 });
 
 openDB()
-  .then(() => finalizeFocusIfDone())
   .catch(e => toast(`Stockage indisponible : ${e.message}`, "error"))
   .finally(() => render(true));
 

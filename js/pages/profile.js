@@ -2,7 +2,7 @@
 import * as db from "../db.js";
 import { icon } from "../icons.js";
 import { esc, formatMinutes, plural } from "../util.js";
-import { loadAll, experience, focusMinutes } from "../data.js";
+import { loadAll, experience } from "../data.js";
 import { formSheet, toast } from "../ui.js";
 import { head, onActions } from "./common.js";
 import { levelCard } from "./stats.js";
@@ -24,7 +24,7 @@ export const profileView = {
       ${levelCard(xp)}
       <div class="grid-3">
         <div class="card soft stat"><b>${all.habitLogs.length}</b><small>Validations</small></div>
-        <div class="card soft stat"><b>${formatMinutes(focusMinutes(all.focusSessions))}</b><small>Focus</small></div>
+        <div class="card soft stat"><b>${all.journal.length}</b><small>Entrées journal</small></div>
         <div class="card soft stat"><b>${goalsDone}</b><small>Objectifs atteints</small></div>
       </div>
       <p class="section-title">Mon espace</p>
@@ -33,7 +33,6 @@ export const profileView = {
         ${row("#/bilan", "calendar", "Bilan hebdomadaire", "Généré à partir de tes données réelles")}
         ${row("#/bilans", "library", "Historique des bilans", "Tes semaines passées")}
         ${row("#/journal", "pen", "Journal", all.journal.length ? plural(all.journal.length, "entrée") : "Fierté, améliorations, état d'esprit")}
-        ${row("#/focus", "timer", "Mode Focus", all.focusSessions.length ? `${plural(all.focusSessions.length, "session")} · ${formatMinutes(focusMinutes(all.focusSessions))}` : "Sessions de concentration")}
         ${row("#/sauvegarde", "save", "Sauvegarde et restauration", backupSub, st.due ? '<span class="dot" aria-label="Sauvegarde conseillée"></span>' : "")}
       </div>
       <p class="hint center">PRIME v1.0 · tes données restent sur cet appareil.</p>`;
