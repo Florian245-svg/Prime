@@ -2,16 +2,15 @@
 import { icon } from "../icons.js";
 import { esc, todayLabel, greeting, startOfWeek, formatMinutes, plural, shortDate, dayKey } from "../util.js";
 import { getSetting } from "../db.js";
-import { loadAll, isDue, isDone, dayStats, streak, rangeStats, sortGoals, goalProgress, nextTasks, focusMinutes } from "../data.js";
+import { loadAll, isDue, isDone, dayStats, streak, rangeStats, sortGoals, goalProgress, nextTasks } from "../data.js";
 import { ring, hbar } from "../charts.js";
 import { onActions } from "./common.js";
 import { habitRow, toggleHandler, addHabit } from "./habits.js";
-import { focusBanner } from "./focus.js";
 
 export const homeView = {
   title: "Accueil",
   async render() {
-    const [all, name, active] = await Promise.all([loadAll(), getSetting("name", ""), getSetting("focusActive")]);
+    const [all, name] = await Promise.all([loadAll(), getSetting("name", "")]);
     const today = new Date();
     const st = dayStats(all.habits, all.logSet, today);
     const due = all.habits.filter(h => isDue(h, today));
@@ -20,7 +19,6 @@ export const homeView = {
     const tasks = nextTasks(all.goals, 4);
     const ws = startOfWeek(today);
     const week = rangeStats(all.habits, all.logSet, ws, today);
-    const focusWeek = focusMinutes(all.focusSessions, ws);
     const stepsWeek = all.goals.reduce((t, g) => t + (g.steps || []).filter(s => s.done && s.doneAt && s.doneAt >= ws.toISOString()).length, 0);
 
     let msg;
@@ -42,8 +40,6 @@ export const homeView = {
           <p>${esc(msg)}</p>
         </div>
       </header>
-
-      ${active ? focusBanner(active) : ""}
 
       <div class="card hero">
         ${ring(st.rate, { sub: "du jour" })}
@@ -74,19 +70,13 @@ export const homeView = {
           <div><b>${esc(t.step.title)}</b><small>${esc(t.goal.title)}</small></div>
           <span class="chev">${icon("chevronRight")}</span></a>`).join("")}</div>` : ""}
 
-      ${active ? "" : `<a class="card focus-cta" href="#/focus">
-        <span class="ico">${icon("timer")}</span>
-        <div><b>Mode Focus</b><small>Lance une session de concentration</small></div>
-        <span class="chev">${icon("play")}</span>
-      </a>`}
 
       <p class="section-title">Ma semaine</p>
       <div class="grid-3">
         <div class="card soft stat"><b>${week.due ? week.rate + "%" : "—"}</b><small>Régularité</small></div>
         <div class="card soft stat"><b>${week.done}</b><small>Habitudes faites</small></div>
-        <div class="card soft stat"><b>${formatMinutes(focusWeek)}</b><small>Focus</small></div>
+        <div class="card soft stat"><b>${stepsWeek}</b><small>Étapes d'objectifs</small></div>
       </div>
-      ${stepsWeek ? `<p class="hint">${plural(stepsWeek, "étape d'objectif terminée", "étapes d'objectifs terminées")} cette semaine.</p>` : ""}
       <a class="btn ghost block mt" href="#/bilan">${icon("calendar")}Voir le bilan de la semaine</a>`;
   },
   mount(root) {

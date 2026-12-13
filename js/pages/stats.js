@@ -2,7 +2,7 @@
 import * as db from "../db.js";
 import { icon } from "../icons.js";
 import { esc, addDays, startOfWeek, dayKey, parseDay, weekLabel, shortDate, formatMinutes, plural, pct } from "../util.js";
-import { loadAll, CATEGORIES, catColor, rangeStats, goalProgress, focusMinutes, weekReview, experience } from "../data.js";
+import { loadAll, CATEGORIES, catColor, rangeStats, goalProgress, weekReview, experience } from "../data.js";
 import { bars, hbar } from "../charts.js";
 import { formSheet, toast } from "../ui.js";
 import { head, back, onActions } from "./common.js";
@@ -42,8 +42,7 @@ export const statsView = {
     for (let i = 7; i >= 0; i--) {
       const s = addDays(ws, -7 * i), e = i === 0 ? today : addDays(s, 6);
       const r = rangeStats(all.habits, all.logSet, s, e);
-      weeks.push({ label: shortDate(s).replace(/\.$/, ""), value: r.rate, display: r.due ? r.rate + "%" : "", highlight: i === 0,
-        focus: Math.round(focusMinutes(all.focusSessions, s, addDays(s, 7))) });
+      weeks.push({ label: shortDate(s).replace(/\.$/, ""), value: r.rate, display: r.due ? r.rate + "%" : "", highlight: i === 0 });
     }
     const months = [];
     for (let i = 5; i >= 0; i--) {
@@ -53,7 +52,6 @@ export const statsView = {
       months.push({ label: s.toLocaleDateString("fr-FR", { month: "short" }).replace(".", ""), value: r.rate, display: r.due ? r.rate + "%" : "", highlight: i === 0 });
     }
     const goalsDone = all.goals.filter(g => g.status === "termine").length;
-    const focusTotal = focusMinutes(all.focusSessions);
     const hasHabitData = all.habits.length > 0;
 
     return `${back("#/profil", "Profil")}
@@ -63,7 +61,7 @@ export const statsView = {
       <div class="grid-2 stats">
         <div class="card soft stat"><b>${r30.due ? r30.rate + "%" : "—"}</b><small>Régularité 30 jours</small></div>
         <div class="card soft stat"><b>${all.habitLogs.length}</b><small>Validations d'habitudes</small></div>
-        <div class="card soft stat"><b>${formatMinutes(focusTotal)}</b><small>Temps en Focus</small></div>
+        <div class="card soft stat"><b>${all.journal.length}</b><small>Entrées de journal</small></div>
         <div class="card soft stat"><b>${goalsDone}</b><small>Objectifs terminés</small></div>
       </div>
 
@@ -81,9 +79,6 @@ export const statsView = {
 
       <p class="section-title">Évolution mensuelle (régularité)</p>
       <div class="card">${hasHabitData ? bars(months, { max: 100 }) : "<p>Pas encore de données.</p>"}</div>
-
-      <p class="section-title">Focus par semaine</p>
-      <div class="card">${focusTotal > 0 ? bars(weeks.map(w => ({ label: w.label, value: w.focus, display: w.focus ? formatMinutes(w.focus) : "", highlight: w.highlight }))) : "<p>Aucune session de Focus pour l'instant.</p>"}</div>
 
       <p class="section-title">Connaissances</p>
       <div class="grid-3">
@@ -109,7 +104,7 @@ export const bilanView = {
     const isCurrent = dayKey(start) === dayKey(current);
     const note = await db.get("reviews", dayKey(start));
     const prev = dayKey(addDays(start, -7)), next = dayKey(addDays(start, 7));
-    const empty = !r.habits.due && !r.focus && !r.journal.length && !r.goalsProgressed.length;
+    const empty = !r.habits.due && !r.journal.length && !r.goalsProgressed.length;
 
     return `${back("#/profil", "Profil")}
       ${head(isCurrent ? "Semaine en cours" : "Bilan hebdomadaire", "Bilan de la semaine", weekLabel(start))}
@@ -119,11 +114,11 @@ export const bilanView = {
         ${isCurrent ? '<span class="btn ghost disabled" aria-hidden="true"></span>' : `<a class="btn ghost" href="#/bilan/${next}" aria-label="Semaine suivante">${icon("chevronRight")}</a>`}
       </div>
 
-      ${empty ? `<div class="card soft empty"><h3>Pas de données cette semaine</h3><p>Le bilan se remplit automatiquement avec tes habitudes, objectifs, sessions Focus et entrées de journal.</p></div>` : `
+      ${empty ? `<div class="card soft empty"><h3>Pas de données cette semaine</h3><p>Le bilan se remplit automatiquement avec tes habitudes, objectifs et entrées de journal.</p></div>` : `
       <div class="grid-3">
         <div class="card soft stat"><b>${r.habits.done}</b><small>Habitudes accomplies</small></div>
         <div class="card soft stat"><b>${r.habits.due ? r.habits.rate + "%" : "—"}</b><small>Régularité</small></div>
-        <div class="card soft stat"><b>${formatMinutes(r.focus)}</b><small>Focus (${r.focusCount})</small></div>
+        <div class="card soft stat"><b>${r.journal.length}</b><small>Entrées de journal</small></div>
       </div>
 
       ${r.positives.length ? `<p class="section-title">Points positifs</p><div class="card">${list(r.positives, "bullets ok")}</div>` : ""}
@@ -173,10 +168,10 @@ export const bilansView = {
       const s = addDays(current, -7 * i);
       const r = weekReview(all, s);
       const note = all.reviews.find(x => x.id === dayKey(s));
-      if (!r.habits.due && !r.focus && !r.journal.length && !r.goalsProgressed.length && !note) continue;
+      if (!r.habits.due && !r.journal.length && !r.goalsProgressed.length && !note) continue;
       rows.push(`<a class="row link" href="#/bilan/${dayKey(s)}">
         <span class="ico">${icon("calendar")}</span>
-        <div><b>${esc(weekLabel(s))}</b><small>${r.habits.due ? `Régularité ${r.habits.rate} %` : "Pas d'habitude"} · Focus ${formatMinutes(r.focus)}${r.goalsProgressed.length ? ` · ${plural(r.goalsProgressed.length, "objectif")} ↑` : ""}${note?.note ? " · 📝" : ""}</small></div>
+        <div><b>${esc(weekLabel(s))}</b><small>${r.habits.due ? `Régularité ${r.habits.rate} %` : "Pas d'habitude"} · ${plural(r.journal.length, "entrée")} de journal${r.goalsProgressed.length ? ` · ${plural(r.goalsProgressed.length, "objectif")} ↑` : ""}${note?.note ? " · 📝" : ""}</small></div>
         <span class="chev">${icon("chevronRight")}</span></a>`);
     }
     return `${back("#/profil", "Profil")}
