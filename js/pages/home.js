@@ -2,7 +2,7 @@
 import * as db from "../db.js";
 import { esc, dayKey, todayLabel, greeting, plural } from "../util.js";
 import { icon } from "../icons.js";
-import { loadCategories, CORE, catProgress, catOf, dailyQuote, dailyPick, sortTasks } from "../data.js";
+import { loadCategories, CORE, catProgress, catOf, dailyPick, sortTasks } from "../data.js";
 import { bar, empty } from "./common.js";
 import { taskRow, taskForm, bindTasks } from "./taskui.js";
 
@@ -39,8 +39,6 @@ export default {
         <p class="eyebrow">${esc(todayLabel())}</p>
         <h1>${esc(greeting())} 👊</h1>
       </header>
-
-      <div class="card quote"><span class="ico">${icon("sparkle")}</span><p>${esc(dailyQuote())}</p></div>
 
       <div class="grid-2 squares">${squares}</div>
 
