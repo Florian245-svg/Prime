@@ -1,11 +1,13 @@
-// RESELL — « Créer l'annonce » : une photo + quelques infos -> article, modèle, style, mots-clés, prix conseillé.
+// RESELL — « Créer l'annonce » : une photo + quelques infos -> article, modèle, style, mots-clés.
 // Accès réservé : mot de passe admin (secret RESELL_ADMIN) ou code personnel lié à un seul téléphone,
-// avec une limite d'annonces par mois. La clé Anthropic (secret ANTHROPIC_API_KEY) ne quitte jamais le serveur.
+// avec une limite d'annonces sur 30 jours glissants (chaque annonce « revient » 30 jours après). La clé Anthropic (secret ANTHROPIC_API_KEY) ne quitte jamais le serveur.
 // Tout est dans des tables à part (ad_*) : les notifications de PRIME, Evolift et Resell ne sont pas touchées.
 import Anthropic from "@anthropic-ai/sdk";
 
 const MODEL = "claude-sonnet-5-5";
 const DEF_LIM = 30;
+const WIN = 30 * 864e5; // 30 jours
+const ADMIN = "__admin";
 const MAX_FAILS = 10; // essais de code ratés par téléphone et par jour
 const ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans 0, O, 1, I
 
@@ -29,12 +31,15 @@ class AdError extends Error {
 export function adTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_codes (code TEXT PRIMARY KEY, name TEXT, device TEXT, lim INTEGER, month TEXT, used INTEGER DEFAULT 0, total INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, last INTEGER)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_admin (token TEXT PRIMARY KEY, ph TEXT, device TEXT, created INTEGER)`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS ad_uses (code TEXT, at INTEGER)`);
+  sql.exec(`CREATE INDEX IF NOT EXISTS ad_uses_code ON ad_uses (code, at)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_fail (device TEXT, day TEXT, n INTEGER, PRIMARY KEY (device, day))`);
 }
 
-// Compteur du mois (remis à zéro automatiquement au changement de mois).
-const usedNow = (row) => (row && row.month === month() ? row.used || 0 : 0);
-const codeOut = (r) => ({ code: r.code, name: r.name, lim: r.lim, used: usedNow(r), total: r.total || 0, active: !!r.active, linked: !!r.device, last: r.last || null });
+// Annonces des 30 derniers jours : chacune redevient disponible 30 jours après sa création.
+const usedNow = (hub, code) => hub.sql.exec(`SELECT COUNT(*) AS n FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - WIN).toArray()[0].n;
+const nextAt = (hub, code) => { const r = hub.sql.exec(`SELECT MIN(at) AS at FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - WIN).toArray()[0]; return r && r.at ? r.at + WIN : null; };
+const codeOut = (hub, r) => ({ code: r.code, name: r.name, lim: r.lim, used: usedNow(hub, r.code), total: r.total || 0, active: !!r.active, linked: !!r.device, last: r.last || null });
 
 async function isAdmin(hub, token) {
   if (!token || !hub.env.RESELL_ADMIN) return false;
@@ -43,15 +48,13 @@ async function isAdmin(hub, token) {
   return !!row && row.ph === (await sha(hub.env.RESELL_ADMIN));
 }
 
-function adminUse(hub, add = 0) {
-  const row = hub.sql.exec(`SELECT v FROM kv WHERE k = 'ad_admin_use'`).toArray()[0];
-  let u = row ? JSON.parse(row.v) : { month: month(), used: 0, total: 0 };
-  if (u.month !== month()) u = { month: month(), used: 0, total: u.total || 0 };
-  if (add) {
-    u.used += add; u.total += add;
-    hub.sql.exec(`INSERT OR REPLACE INTO kv (k, v) VALUES ('ad_admin_use', ?)`, JSON.stringify(u));
-  }
-  return u;
+function adminUse(hub) {
+  const row = hub.sql.exec(`SELECT v FROM kv WHERE k = 'ad_admin_total'`).toArray()[0];
+  return { used: usedNow(hub, ADMIN), total: row ? Number(row.v) : 0 };
+}
+function adminAdd(hub) {
+  hub.sql.exec(`INSERT INTO ad_uses (code, at) VALUES (?, ?)`, ADMIN, Date.now());
+  hub.sql.exec(`INSERT INTO kv (k, v) VALUES ('ad_admin_total', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1`);
 }
 
 const deviceCode = (hub, device) => hub.sql.exec(`SELECT * FROM ad_codes WHERE device = ? ORDER BY created DESC LIMIT 1`, device).toArray()[0];
@@ -59,7 +62,7 @@ const deviceCode = (hub, device) => hub.sql.exec(`SELECT * FROM ad_codes WHERE d
 function status(hub, device) {
   const r = deviceCode(hub, device);
   if (!r) return { none: true };
-  return { ok: !!r.active, name: r.name, used: usedNow(r), lim: r.lim, active: !!r.active };
+  return { ok: !!r.active, name: r.name, used: usedNow(hub, r.code), lim: r.lim, active: !!r.active };
 }
 
 function failCheck(hub, device) {
@@ -75,7 +78,7 @@ function failAdd(hub, device) {
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["article", "genre", "modele", "style", "matiere", "couleur", "mots_cles", "prix", "prix_min"],
+  required: ["article", "genre", "modele", "style", "matiere", "couleur", "mots_cles"],
   properties: {
     article: { type: "string", description: "Type d'article, 1 à 3 mots, majuscule au début : Pull, Jean, Veste, Sweat à capuche, Chemise, Baskets…" },
     genre: { type: "string", enum: ["Homme", "Femme", "Unisexe"] },
@@ -83,20 +86,17 @@ const SCHEMA = {
     style: { type: "string", description: "1 à 3 styles séparés par des virgules, en minuscules : vintage, streetwear, casual, old money, y2k, workwear, sportswear, classique…" },
     matiere: { type: "string", description: "Matière principale si elle se voit ou se devine bien (laine, coton, jean, cuir, polaire…), sinon vide." },
     couleur: { type: "string", description: "Couleur principale en un ou deux mots : Noir, Gris chiné, Bleu marine…" },
-    mots_cles: { type: "array", items: { type: "string" }, description: "6 à 10 mots-clés que les acheteurs tapent vraiment dans la recherche Vinted, en minuscules, sans répéter la marque seule ni la taille." },
-    prix: { type: "integer", description: "Prix d'affichage conseillé en euros sur Vinted France, avec environ 15 % de marge pour les offres." },
-    prix_min: { type: "integer", description: "Prix le plus bas à accepter, en euros." }
+    mots_cles: { type: "array", items: { type: "string" }, description: "6 à 10 mots-clés que les acheteurs tapent vraiment dans la recherche Vinted, en minuscules, sans répéter la marque seule ni la taille." }
   }
 };
 
 const SYSTEM = `Tu aides un revendeur Vinted France à préparer ses annonces de vêtements et accessoires de seconde main.
 On te donne une photo de l'article en entier et les infos du vendeur. Les infos du vendeur sont toujours vraies : si la photo semble dire autre chose, garde celles du vendeur.
-Tu identifies : le type d'article, le genre, le modèle et ses détails visibles (col, zip, coupe, motif, logo, numéro de modèle connu), le style, la matière si elle est évidente, la couleur, les mots-clés de recherche Vinted, et un prix réaliste.
+Tu identifies : le type d'article, le genre, le modèle et ses détails visibles (col, zip, coupe, motif, logo, numéro de modèle connu), le style, la matière si elle est évidente, la couleur et les mots-clés de recherche Vinted.
 Règles :
 - Écris en français courant, comme sur Vinted, sans phrases.
 - Ne devine pas une marque, une taille ou un état qui ne sont pas donnés.
-- Les mots-clés sont ce que les acheteurs tapent : par exemple « pull col camionneur », « pull vintage homme », « quarter zip », « jean baggy ».
-- Le prix vise une vente en une à trois semaines sur Vinted France, en tenant compte de la marque, du type d'article, de l'état et de la demande actuelle.`;
+- Les mots-clés sont ce que les acheteurs tapent : par exemple « pull col camionneur », « pull vintage homme », « quarter zip », « jean baggy ».`;
 
 async function generate(hub, data) {
   const img = String(data.image || "");
@@ -108,7 +108,7 @@ async function generate(hub, data) {
   const lines = [
     ["Marque", t(i.b)], ["État", t(i.et)], ["Couleur", t(i.co)], ["Taille", t(i.t, 20)],
     ["Largeur", t(i.la, 10) && t(i.la, 10) + " cm"], ["Longueur", t(i.lo, 10) && t(i.lo, 10) + " cm"],
-    ["Précision sur l'état", t(i.de, 120)]
+    ["Défaut", t(i.de, 120)]
   ].filter(([, v]) => v).map(([k, v]) => `- ${k} : ${v}`);
 
   const client = new Anthropic({ apiKey: hub.env.ANTHROPIC_API_KEY, baseURL: hub.env.ANTHROPIC_BASE_URL || undefined, maxRetries: 1, timeout: 60_000 });
@@ -133,12 +133,10 @@ async function generate(hub, data) {
   let out;
   try { out = JSON.parse(txt); } catch (e) { throw new AdError("Réponse illisible, réessaie.", 502); }
   const s = (v, n = 80) => String(v || "").trim().slice(0, n);
-  const prix = Math.max(1, Math.round(Number(out.prix) || 0));
   return {
     article: s(out.article, 40), genre: ["Homme", "Femme", "Unisexe"].includes(out.genre) ? out.genre : "",
     modele: s(out.modele), style: s(out.style, 60), matiere: s(out.matiere, 40), couleur: s(out.couleur, 30),
-    mots_cles: (Array.isArray(out.mots_cles) ? out.mots_cles : []).map((x) => s(x, 40)).filter(Boolean).slice(0, 12),
-    prix, prix_min: Math.max(1, Math.min(prix, Math.round(Number(out.prix_min) || prix)))
+    mots_cles: (Array.isArray(out.mots_cles) ? out.mots_cles : []).map((x) => s(x, 40)).filter(Boolean).slice(0, 12)
   };
 }
 
@@ -184,23 +182,25 @@ async function route(hub, path, data, device) {
   }
 
   if (path === "/ad/gen") {
-    let row = null;
+    let row = null, use = null;
     if (!admin) {
       row = deviceCode(hub, device);
       if (!row) throw new AdError("Entre ton code d'accès.", 401, { need: "code" });
       if (!row.active) throw new AdError("Ce code a été désactivé.", 403, { need: "code" });
-      if (usedNow(row) >= row.lim) throw new AdError(`Tu as utilisé tes ${row.lim} annonces de ce mois-ci. Elles reviennent le 1er du mois.`, 429, { used: usedNow(row), lim: row.lim });
+      const used = usedNow(hub, row.code);
+      if (used >= row.lim) throw new AdError(`Tu as utilisé ${row.lim > 1 ? `tes ${row.lim} annonces` : "ton annonce"} des 30 derniers jours.`, 429, { limit: true, used, lim: row.lim, next: nextAt(hub, row.code) });
       // On réserve l'annonce avant l'appel (évite de dépasser la limite en appuyant plusieurs fois).
-      sql.exec(`UPDATE ad_codes SET month = ?, used = ? WHERE code = ?`, month(), usedNow(row) + 1, row.code);
+      use = Date.now() + Math.random();
+      sql.exec(`INSERT INTO ad_uses (code, at) VALUES (?, ?)`, row.code, use);
     }
     try {
       const out = await generate(hub, data);
-      if (admin) { const u = adminUse(hub, 1); return { body: { ...out, used: u.used, admin: true } }; }
+      if (admin) { adminAdd(hub); return { body: { ...out, used: usedNow(hub, ADMIN), admin: true } }; }
       sql.exec(`UPDATE ad_codes SET total = total + 1, last = ? WHERE code = ?`, Date.now(), row.code);
-      const r = sql.exec(`SELECT * FROM ad_codes WHERE code = ?`, row.code).toArray()[0];
-      return { body: { ...out, used: usedNow(r), lim: r.lim } };
+      sql.exec(`DELETE FROM ad_uses WHERE at < ?`, Date.now() - WIN - 864e5);
+      return { body: { ...out, used: usedNow(hub, row.code), lim: row.lim } };
     } catch (e) {
-      if (row) sql.exec(`UPDATE ad_codes SET used = MAX(used - 1, 0) WHERE code = ? AND month = ?`, row.code, month());
+      if (row) sql.exec(`DELETE FROM ad_uses WHERE code = ? AND at = ?`, row.code, use);
       throw e;
     }
   }
@@ -229,6 +229,7 @@ async function route(hub, path, data, device) {
     } else if (op === "delete") {
       exists();
       sql.exec(`DELETE FROM ad_codes WHERE code = ?`, code);
+      sql.exec(`DELETE FROM ad_uses WHERE code = ?`, code);
     } else if (op !== "list") throw new AdError("Action inconnue.");
     return { body: { list: list(hub) } };
   }
@@ -238,7 +239,7 @@ async function route(hub, path, data, device) {
 
 function list(hub) {
   return {
-    codes: hub.sql.exec(`SELECT * FROM ad_codes ORDER BY created DESC`).toArray().map(codeOut),
+    codes: hub.sql.exec(`SELECT * FROM ad_codes ORDER BY created DESC`).toArray().map((r) => codeOut(hub, r)),
     me: adminUse(hub)
   };
 }
