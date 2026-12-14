@@ -2,6 +2,7 @@
 // Sert aussi à Evolift (fin du repos). Reçoit les rappels depuis les apps et envoie une notification push à l'heure dite.
 // Tout est stocké dans un seul Durable Object (SQLite) qui se réveille tout seul (alarme).
 import { DurableObject } from "cloudflare:workers";
+import { adTables, handleAd } from "./annonce.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -90,6 +91,8 @@ export class Hub extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`);
     // Lien à ouvrir au toucher de la notification (ajouté pour Evolift).
     try { this.sql.exec(`ALTER TABLE reminders ADD COLUMN url TEXT`); } catch (e) { /* colonne déjà là */ }
+    // Tables de « Créer l'annonce » (Resell), à part des notifications.
+    adTables(this.sql);
   }
 
   async vapid() {
@@ -113,6 +116,11 @@ export class Hub extends DurableObject {
       const data = await req.json();
       const device = String(data.device || "").slice(0, 64);
       if (!/^[\w-]{8,64}$/.test(device)) return json({ error: "device" }, 400);
+
+      if (path.startsWith("/ad/")) {
+        const r = await handleAd(this, path, data, device);
+        return json(r.body, r.status || 200);
+      }
 
       if (path === "/subscribe") {
         const s = data.subscription;

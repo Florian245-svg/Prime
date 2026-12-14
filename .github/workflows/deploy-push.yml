@@ -1,5 +1,6 @@
 # Met en ligne le serveur de notifications de PRIME sur Cloudflare (offre gratuite).
 # Il faut 2 secrets dans le dépôt : CLOUDFLARE_API_TOKEN et CLOUDFLARE_ACCOUNT_ID.
+# « Créer l'annonce » de Resell utilise aussi ANTHROPIC_API_KEY et RESELL_ADMIN (envoyés au serveur s'ils existent).
 name: Serveur de notifications
 on:
   push:
@@ -20,6 +21,10 @@ jobs:
             echo "::notice::Secrets Cloudflare pas encore ajoutés : mise en ligne ignorée."
             echo "skip=1" >> "$GITHUB_ENV"
           fi
+      - name: Installer les dépendances
+        if: env.skip != '1'
+        working-directory: server
+        run: npm ci --no-audit --no-fund
       - name: Mettre en ligne
         if: env.skip != '1'
         uses: cloudflare/wrangler-action@v3
@@ -27,3 +32,15 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: server
+      - name: Envoyer les secrets de Resell (Créer l'annonce)
+        if: env.skip != '1'
+        working-directory: server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RESELL_ADMIN: ${{ secrets.RESELL_ADMIN }}
+        run: |
+          for k in ANTHROPIC_API_KEY RESELL_ADMIN; do
+            if [ -n "${!k}" ]; then printf '%s' "${!k}" | npx wrangler secret put "$k"; else echo "::notice::$k absent : ignoré."; fi
+          done

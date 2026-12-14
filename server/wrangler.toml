@@ -1,4 +1,4 @@
-# Serveur de notifications de PRIME (Cloudflare Workers, offre gratuite).
+# Serveur de notifications de PRIME (Cloudflare Workers, offre gratuite). Sert aussi « Créer l'annonce » de Resell.
 name = "prime-push"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
