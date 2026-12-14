@@ -57,6 +57,18 @@ function adminAdd(hub) {
   hub.sql.exec(`INSERT INTO kv (k, v) VALUES ('ad_admin_total', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1`);
 }
 
+// ---------- Alertes pour l'admin (vraie notification sur son téléphone) ----------
+async function notifyAdmin(hub, title, body, tag) {
+  if (!hub.env.RESELL_ADMIN) return 0;
+  const ph = await sha(hub.env.RESELL_ADMIN);
+  const devs = hub.sql.exec(`SELECT DISTINCT device FROM ad_admin WHERE ph = ?`, ph).toArray().map((r) => r.device);
+  let n = 0;
+  for (const d of devs) { try { if (await hub.push(d, { title, body, tag, url: "./" })) n++; } catch (e) { console.log("alerte admin", e); } }
+  return n;
+}
+const usedToday = (hub, code) => hub.sql.exec(`SELECT at FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - 864e5).toArray()
+  .filter((r) => new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris" }).format(new Date(r.at)) === day()).length;
+
 const deviceCode = (hub, device) => hub.sql.exec(`SELECT * FROM ad_codes WHERE device = ? ORDER BY created DESC LIMIT 1`, device).toArray()[0];
 
 function status(hub, device) {
@@ -198,7 +210,10 @@ async function route(hub, path, data, device) {
       if (admin) { adminAdd(hub); return { body: { ...out, used: usedNow(hub, ADMIN), admin: true } }; }
       sql.exec(`UPDATE ad_codes SET total = total + 1, last = ? WHERE code = ?`, Date.now(), row.code);
       sql.exec(`DELETE FROM ad_uses WHERE at < ?`, Date.now() - WIN - 864e5);
-      return { body: { ...out, used: usedNow(hub, row.code), lim: row.lim } };
+      const used = usedNow(hub, row.code);
+      if (used === row.lim) await notifyAdmin(hub, "Resell · Plafond atteint", `${row.name} a atteint son plafond (${used}/${row.lim}).`, "adm-lim-" + row.code);
+      if (usedToday(hub, row.code) === 5) await notifyAdmin(hub, "Resell · Beaucoup d'annonces", `${row.name} a créé 5 annonces aujourd'hui.`, "adm-day-" + row.code);
+      return { body: { ...out, used, lim: row.lim } };
     } catch (e) {
       if (row) sql.exec(`DELETE FROM ad_uses WHERE code = ? AND at = ?`, row.code, use);
       throw e;
@@ -230,6 +245,10 @@ async function route(hub, path, data, device) {
       exists();
       sql.exec(`DELETE FROM ad_codes WHERE code = ?`, code);
       sql.exec(`DELETE FROM ad_uses WHERE code = ?`, code);
+    } else if (op === "testnotif") {
+      const n = await notifyAdmin(hub, "Resell · Test", "Les alertes admin marchent ! Tu seras prévenu quand quelqu'un atteint son plafond ou crée 5 annonces dans la journée.", "adm-test");
+      if (!n) throw new AdError("Notification impossible : active d'abord les notifications de Resell sur ce téléphone (Réglages).");
+      return { body: { sent: n, list: list(hub) } };
     } else if (op !== "list") throw new AdError("Action inconnue.");
     return { body: { list: list(hub) } };
   }
