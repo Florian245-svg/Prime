@@ -97,6 +97,15 @@ const pickSales = (arr, min = 1) => {
   const d = arr.filter((x) => x.d != null).map((x) => x.d);
   return { v: med(arr.map((x) => x.v)), d: d.length ? Math.round(med(d)) : null };
 };
+// Prix corrigés par l'admin (base « Très bon état »), prioritaires pour tout le monde.
+const getFix = (hub) => { const r = hub.sql.exec(`SELECT v FROM kv WHERE k = 'ad_fix'`).toArray()[0]; return r ? JSON.parse(r.v) : []; };
+const putFix = (hub, list) => hub.sql.exec(`INSERT OR REPLACE INTO kv (k, v) VALUES ('ad_fix', ?)`, JSON.stringify(list));
+const fixKey = (b, c) => norm(b) + "|" + fam(c);
+function findFix(hub, b, c) {
+  const k = fixKey(b, c), list = getFix(hub);
+  const f = list.find((x) => x.k === k) || (b && c ? list.find((x) => x.c === fam(c) && x.b && same(x.b, b)) : null);
+  return f ? { v: f.v, d: null } : null;
+}
 function estimateFromAdmin(hub, b, c) {
   const row = hub.sql.exec(`SELECT v FROM kv WHERE k = 'ad_sales'`).toArray()[0];
   const sales = row ? JSON.parse(row.v) : [];
@@ -246,7 +255,24 @@ async function route(hub, path, data, device) {
     }
     const b = String(data.b || "").slice(0, 60), c = String(data.c || "").slice(0, 60);
     if (!b && !c) return { body: { x: null, l: null } };
-    return { body: estimateFromAdmin(hub, b, c) };
+    return { body: { ...estimateFromAdmin(hub, b, c), fx: findFix(hub, b, c) } };
+  }
+
+  if (path === "/ad/fix") {
+    if (!admin) throw new AdError("Réservé à l'administrateur.", 401, { need: "admin" });
+    let list = getFix(hub);
+    if (data.op === "set") {
+      const b = String(data.b || "").trim().slice(0, 60), c = String(data.c || "").trim().slice(0, 60), v = Math.round(Number(data.v) * 100) / 100;
+      if (!b && !c) throw new AdError("Indique la marque ou l'article.");
+      if (!(v > 0 && v < 100000)) throw new AdError("Prix invalide.");
+      const k = fixKey(b, c);
+      list = list.filter((x) => x.k !== k).concat({ k, b: norm(b), c: fam(c), lb: b, lc: c, v, at: Date.now() }).slice(-2000);
+      putFix(hub, list);
+    } else if (data.op === "del") {
+      list = list.filter((x) => x.k !== String(data.k || ""));
+      putFix(hub, list);
+    }
+    return { body: { fixes: list.slice().sort((a, z) => z.at - a.at).map((x) => ({ k: x.k, b: x.lb, c: x.lc, v: x.v })) } };
   }
 
   if (path === "/ad/gen") {
