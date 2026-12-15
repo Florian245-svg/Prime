@@ -69,6 +69,43 @@ async function notifyAdmin(hub, title, body, tag) {
 const usedToday = (hub, code) => hub.sql.exec(`SELECT at FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - 864e5).toArray()
   .filter((r) => new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris" }).format(new Date(r.at)) === day()).length;
 
+// ---------- « Bonne affaire ? » : estimation d'après les ventes de l'admin ----------
+// Les ventes de l'admin restent sur le serveur : on ne renvoie qu'un prix et un délai, jamais la liste.
+const norm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+// Familles d'articles : des noms différents pour le même article donnent le même prix.
+const FAM = [
+  ["quarter zip", /half.?zip|quarter.?zip|quart.?zip|1\/4.?zip|1\/2.?zip|demi.?zip|camionneur|trucker|col zip/],
+  ["hoodie", /hoodie|capuche/],
+  ["gilet", /gilet|cardigan/],
+  ["doudoune", /doudoune|puffer/],
+  ["veste", /veste|jacket|blouson/],
+  ["jean", /\bjeans?\b|denim|\b5\d\d\b/],
+  ["t-shirt", /t.?shirt|tee.?shirt|\btee\b/],
+  ["sweat", /sweat|crewneck/],
+  ["pull", /\bpull|pullover|tricot|maille|knit/],
+  ["polo", /\bpolo\b(?! ralph)/],
+  ["chemise", /chemise|\bshirt\b/],
+  ["short", /\bshort/],
+  ["pantalon", /pantalon|chino|cargo|jogging|jogger/]
+];
+const fam = (c) => { const n = norm(c); if (!n) return ""; for (const [k, re] of FAM) if (re.test(n)) return k; return n; };
+const sameC = (a, b) => { const x = fam(a), y = fam(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+const same = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.includes(b) || b.includes(a)); };
+const med = (a) => { const x = a.slice().sort((m, n) => m - n), k = x.length >> 1; return x.length % 2 ? x[k] : (x[k - 1] + x[k]) / 2; };
+const pickSales = (arr, min = 1) => {
+  if (arr.length < min) return null;
+  const d = arr.filter((x) => x.d != null).map((x) => x.d);
+  return { v: med(arr.map((x) => x.v)), d: d.length ? Math.round(med(d)) : null };
+};
+function estimateFromAdmin(hub, b, c) {
+  const row = hub.sql.exec(`SELECT v FROM kv WHERE k = 'ad_sales'`).toArray()[0];
+  const sales = row ? JSON.parse(row.v) : [];
+  if (!sales.length) return { x: null, l: null };
+  const byB = sales.filter((x) => same(x.b, b)), byC = sales.filter((x) => sameC(x.c, c));
+  if (b && c) return { x: pickSales(byB.filter((x) => sameC(x.c, c))), l: pickSales(byB, 2) || pickSales(byC, 2) };
+  return { x: b ? pickSales(byB, 2) : pickSales(byC, 2), l: null };
+}
+
 const deviceCode = (hub, device) => hub.sql.exec(`SELECT * FROM ad_codes WHERE device = ? ORDER BY created DESC LIMIT 1`, device).toArray()[0];
 
 function status(hub, device) {
@@ -191,6 +228,25 @@ async function route(hub, path, data, device) {
   if (path === "/ad/status") {
     if (admin) return { body: { admin: true, ...adminUse(hub) } };
     return { body: status(hub, device) };
+  }
+
+  if (path === "/ad/sales") {
+    if (!admin) throw new AdError("Réservé à l'administrateur.", 401, { need: "admin" });
+    const list = (Array.isArray(data.sales) ? data.sales : []).slice(0, 5000).map((x) => ({
+      b: String(x.b || "").slice(0, 60), c: String(x.c || "").slice(0, 60), v: Number(x.v), d: x.d == null ? null : Math.max(0, Math.round(Number(x.d)) || 0)
+    })).filter((x) => x.v > 0 && x.v < 100000 && (x.b || x.c));
+    sql.exec(`INSERT OR REPLACE INTO kv (k, v) VALUES ('ad_sales', ?)`, JSON.stringify(list));
+    return { body: { ok: true, count: list.length } };
+  }
+
+  if (path === "/ad/est") {
+    if (!admin) {
+      const row = deviceCode(hub, device);
+      if (!row || !row.active) throw new AdError("Entre ton code d'accès.", 401, { need: "code" });
+    }
+    const b = String(data.b || "").slice(0, 60), c = String(data.c || "").slice(0, 60);
+    if (!b && !c) return { body: { x: null, l: null } };
+    return { body: estimateFromAdmin(hub, b, c) };
   }
 
   if (path === "/ad/gen") {
