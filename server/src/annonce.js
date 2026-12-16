@@ -31,6 +31,7 @@ class AdError extends Error {
 export function adTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_codes (code TEXT PRIMARY KEY, name TEXT, device TEXT, lim INTEGER, month TEXT, used INTEGER DEFAULT 0, total INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, last INTEGER)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_admin (token TEXT PRIMARY KEY, ph TEXT, device TEXT, created INTEGER)`);
+  try { sql.exec(`ALTER TABLE ad_codes ADD COLUMN canfix INTEGER DEFAULT 0`); } catch (e) { /* déjà là */ }
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_uses (code TEXT, at INTEGER)`);
   sql.exec(`CREATE INDEX IF NOT EXISTS ad_uses_code ON ad_uses (code, at)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS ad_fail (device TEXT, day TEXT, n INTEGER, PRIMARY KEY (device, day))`);
@@ -39,7 +40,7 @@ export function adTables(sql) {
 // Annonces des 30 derniers jours : chacune redevient disponible 30 jours après sa création.
 const usedNow = (hub, code) => hub.sql.exec(`SELECT COUNT(*) AS n FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - WIN).toArray()[0].n;
 const nextAt = (hub, code) => { const r = hub.sql.exec(`SELECT MIN(at) AS at FROM ad_uses WHERE code = ? AND at > ?`, code, Date.now() - WIN).toArray()[0]; return r && r.at ? r.at + WIN : null; };
-const codeOut = (hub, r) => ({ code: r.code, name: r.name, lim: r.lim, used: usedNow(hub, r.code), total: r.total || 0, active: !!r.active, linked: !!r.device, last: r.last || null });
+const codeOut = (hub, r) => ({ code: r.code, name: r.name, lim: r.lim, used: usedNow(hub, r.code), total: r.total || 0, active: !!r.active, linked: !!r.device, last: r.last || null, canfix: !!r.canfix });
 
 async function isAdmin(hub, token) {
   if (!token || !hub.env.RESELL_ADMIN) return false;
@@ -120,7 +121,7 @@ const deviceCode = (hub, device) => hub.sql.exec(`SELECT * FROM ad_codes WHERE d
 function status(hub, device) {
   const r = deviceCode(hub, device);
   if (!r) return { none: true };
-  return { ok: !!r.active, name: r.name, used: usedNow(hub, r.code), lim: r.lim, active: !!r.active };
+  return { ok: !!r.active, name: r.name, used: usedNow(hub, r.code), lim: r.lim, active: !!r.active, fx: !!(r.active && r.canfix) };
 }
 
 function failCheck(hub, device) {
@@ -259,20 +260,24 @@ async function route(hub, path, data, device) {
   }
 
   if (path === "/ad/fix") {
-    if (!admin) throw new AdError("Réservé à l'administrateur.", 401, { need: "admin" });
+    let me = null;
+    if (!admin) {
+      me = deviceCode(hub, device);
+      if (!me || !me.active || !me.canfix) throw new AdError("Tu n'as pas le droit de corriger les prix.", 403);
+    }
     let list = getFix(hub);
     if (data.op === "set") {
       const b = String(data.b || "").trim().slice(0, 60), c = String(data.c || "").trim().slice(0, 60), v = Math.round(Number(data.v) * 100) / 100;
       if (!b && !c) throw new AdError("Indique la marque ou l'article.");
       if (!(v > 0 && v < 100000)) throw new AdError("Prix invalide.");
       const k = fixKey(b, c);
-      list = list.filter((x) => x.k !== k).concat({ k, b: norm(b), c: fam(c), lb: b, lc: c, v, at: Date.now() }).slice(-2000);
+      list = list.filter((x) => x.k !== k).concat({ k, b: norm(b), c: fam(c), lb: b, lc: c, v, at: Date.now(), by: me ? me.code : null, byn: me ? me.name : null }).slice(-2000);
       putFix(hub, list);
     } else if (data.op === "del") {
-      list = list.filter((x) => x.k !== String(data.k || ""));
+      list = list.filter((x) => x.k !== String(data.k || "") || (me && x.by !== me.code));
       putFix(hub, list);
     }
-    return { body: { fixes: list.slice().sort((a, z) => z.at - a.at).map((x) => ({ k: x.k, b: x.lb, c: x.lc, v: x.v })) } };
+    return { body: { fixes: list.slice().sort((a, z) => z.at - a.at).map((x) => ({ k: x.k, b: x.lb, c: x.lc, v: x.v, by: x.byn || null, mine: admin || (!!me && x.by === me.code) })) } };
   }
 
   if (path === "/ad/gen") {
@@ -319,6 +324,7 @@ async function route(hub, path, data, device) {
       exists();
       if (data.lim != null) sql.exec(`UPDATE ad_codes SET lim = ? WHERE code = ?`, clampLim(data.lim), code);
       if (data.active != null) sql.exec(`UPDATE ad_codes SET active = ? WHERE code = ?`, data.active ? 1 : 0, code);
+      if (data.canfix != null) sql.exec(`UPDATE ad_codes SET canfix = ? WHERE code = ?`, data.canfix ? 1 : 0, code);
       if (data.name) sql.exec(`UPDATE ad_codes SET name = ? WHERE code = ?`, String(data.name).trim().slice(0, 40), code);
     } else if (op === "reset") {
       exists();
